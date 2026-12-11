@@ -92,6 +92,12 @@ function makeData({classes,perClassPerGroup,groups,sep,groupShift,seed}){
   assert.strictEqual(L.classKind("vidrio volcanico"),"componente");
   assert.strictEqual(L.classKind("Óxidos de Fe"),"alteracion");
   assert.strictEqual(L.classKind("Augita"),"primario");
+  // plurales y calificativos (lista sedimentaria antigua y modelo base)
+  for(const c of ["Bioclastos","Ooides","Peloides","Intraclastos","Fragmentos líticos volcánicos","Fragmento lítico metamórfico","Opaco","Vesículas"])
+    assert.strictEqual(L.classKind(c),"componente",c);
+  assert.strictEqual(L.classKind("Arcilla"),"alteracion");
+  for(const c of ["Feldespato alcalino","Feldespato","Piroxeno","Anfíbol","Mica","Dolomita","Plagioclasa","Minerales pesados","Masa"])
+    assert.strictEqual(L.classKind(c),"primario",c);
 
   console.log("\nOK: todas las pruebas pasaron");
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -330,7 +330,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 <script type="text/babel" data-presets="react">
 const { useState, useRef, useEffect, useMemo } = React;
 
-const APP_VERSION="v13";
+const APP_VERSION="v14";
 
 const W = {
   pageBg:"#F5F0E8",sidebarBg:"#EAE3D6",sidebarAct:"#DDD4C2",
@@ -395,7 +395,7 @@ const STRUCTURES={
 const MINERALS_TYPICAL={
   "volcánica":{essential:["Plagioclasa","Sanidina","Cuarzo","Olivino","Augita","Hiperstena","Hornblenda","Biotita","Vidrio volcánico","Leucita","Nefelina"],accessory:["Magnetita","Ilmenita","Apatito","Circón","Titanita"]},
   "intrusiva":{essential:["Cuarzo","Ortoclasa","Microclina","Plagioclasa","Nefelina","Olivino","Augita","Hiperstena","Hornblenda","Biotita","Moscovita"],accessory:["Apatito","Circón","Magnetita","Ilmenita","Titanita","Allanita","Granate"]},
-  "sedimentaria":{essential:["Cuarzo monocristalino","Cuarzo policristalino","Feldespato potásico","Plagioclasa","Fragmentos líticos volcánicos","Fragmentos líticos metamórficos","Fragmentos líticos sedimentarios","Micrita","Esparita","Bioclastos","Ooides","Peloides","Intraclastos"],accessory:["Circón","Turmalina","Granate","Glauconita","Minerales pesados"]},
+  "sedimentaria":{essential:["Cuarzo monocristalino","Cuarzo policristalino","Feldespato potásico","Feldespato alcalino","Feldespato","Plagioclasa","Mica","Fragmento lítico volcánico","Fragmento lítico metamórfico","Fragmento lítico sedimentario","Micrita","Esparita","Calcita","Dolomita","Bioclasto","Ooide","Peloide","Intraclasto"],accessory:["Circón","Turmalina","Granate","Glauconita","Minerales pesados"]},
   "metamórfica":{essential:["Cuarzo","Feldespato potásico","Plagioclasa","Moscovita/Sericita","Biotita","Clorita","Granate","Estaurolita","Cianita","Sillimanita","Andalucita","Cordierita","Hornblenda","Glaucofano","Actinolita","Diópsido","Onfacita","Epidota","Talco","Serpentina","Calcita/Dolomita","Wollastonita","Grafito"],accessory:["Circón","Apatito","Rutilo","Titanita","Turmalina","Ilmenita"]},
 };
 const ALTERATION_TYPES={
@@ -506,7 +506,9 @@ const CLAUDE_MODELS=[["claude-sonnet-5-5","Sonnet 5.5 (mejor visión)"],["claude
 // gemini-2.5-flash ya no está disponible para cuentas nuevas; 3.8 Flash suele dar 503 por demanda.
 const GEMINI_MODELS=["gemini-3.5-flash-lite","gemini-3.8-flash","gemini-3.1-flash-lite"];
 // Vocabulario extra para el conteo de puntos y el modelo local (componentes y minerales de alteración)
-const EXTRA_CLASSES=[...IALocal.COMPONENT_CLASSES,...IALocal.ALTERATION_MINERALS];
+// Nombres genéricos para minerales sin especie determinada (también los usa el modelo base preentrenado)
+const GENERIC_MINERALS=["Feldespato","Feldespato alcalino","Piroxeno","Anfíbol","Mica","Dolomita"];
+const EXTRA_CLASSES=[...IALocal.COMPONENT_CLASSES,...IALocal.ALTERATION_MINERALS,...GENERIC_MINERALS];
 const AI_FIELD_HINTS={
   "volcánica":"textura y estructura volcánica, índice de color, % de fenocristales, y clasificación mineralógica/textural (usa nombres como Basalto/Andesita/Dacita/Riolita/Traquita/Fonolita/Basanita según el ensamble mineral observado; NO pidas SiO2 ni una clasificación TAS, no hay datos de geoquímica de roca total en un corte delgado).",
   "intrusiva":"textura y estructura intrusiva, índice de color, % de fenocristales si es porfídica, y una estimación modal normalizada a 100 de Q (cuarzo), A (feldespato alcalino), P (plagioclasa) y F (feldespatoide) para clasificación QAPF (Streckeisen).",

@@ -66,10 +66,13 @@ const NO_CUENTA_INTENSIDAD=["Poro","Vesícula"]; // los huecos no diluyen la int
 const ALT_INTENSITY=[[10,"incipiente (<10%)"],[25,"débil (10–25%)"],[50,"moderada (25–50%)"],[75,"intensa (50–75%)"],[101,"muy intensa (>75%)"]];
 
 const norm=s=>String(s||"").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
+// Singular por palabra ("Fragmentos líticos" → "fragmento litico"), para que plural y singular sean la misma clase
+const sing=s=>s.split(" ").map(w=>w.length>3&&w.endsWith("s")?w.slice(0,-1):w).join(" ");
 const classKind=label=>{
-  const n=norm(label);
-  if(COMPONENT_CLASSES.some(c=>norm(c)===n))return"componente";
-  if(ALTERATION_MINERALS.some(c=>norm(c)===n))return"alteracion";
+  const n=sing(norm(label));
+  // un componente con calificativo ("Fragmento lítico volcánico") sigue siendo componente
+  if(COMPONENT_CLASSES.some(c=>{const k=sing(norm(c));return n===k||n.startsWith(k+" ");}))return"componente";
+  if(ALTERATION_MINERALS.some(c=>sing(norm(c))===n))return"alteracion";
   return"primario";
 };
 
