@@ -330,7 +330,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 <script type="text/babel" data-presets="react">
 const { useState, useRef, useEffect, useMemo } = React;
 
-const APP_VERSION="v15";
+const APP_VERSION="v16";
 
 const W = {
   pageBg:"#F5F0E8",sidebarBg:"#EAE3D6",sidebarAct:"#DDD4C2",
@@ -538,7 +538,7 @@ const AI_ROCK_SCHEMA=`{
  "description":""
 }`;
 
-const SAM_INIT={view:null,armed:false,busy:false,busyMsg:"",error:null,result:null,pts:[],win:null,neg:false,zoom:true,winFrac:0.3,maskSel:"auto"};
+const SAM_INIT={view:null,armed:false,busy:false,busyMsg:"",error:null,result:null,pts:[],win:null,neg:false,zoom:true,winFrac:0.3,maskSel:"auto",all:null,allRun:false,dens:20,allZones:false};
 // ── Data ────────────────────────────────────────────────────────────
 let uid=2;
 const mkS=n=>({
@@ -691,7 +691,8 @@ const loadSamModel=async()=>{
   const hasWebgpu=typeof navigator!=="undefined"&&!!navigator.gpu;
   try{
     if(!hasWebgpu)throw new Error("sin WebGPU");
-    const model=await SamModel.from_pretrained(SAM_MODEL_ID,{dtype:"fp16",device:"webgpu"});
+    // codificador en GPU; decodificador en CPU (wasm): por punto es ~2 veces más rápido que en GPU
+    const model=await SamModel.from_pretrained(SAM_MODEL_ID,{dtype:{vision_encoder:"fp16",prompt_encoder_mask_decoder:"q8"},device:{vision_encoder:"webgpu",prompt_encoder_mask_decoder:"wasm"}});
     const processor=await AutoProcessor.from_pretrained(SAM_MODEL_ID);
     SAM={mod,model,processor,device:"webgpu"};
   }catch(e){
@@ -769,6 +770,139 @@ const renderSamMask=i=>{
 // sel: "auto" (mejor puntaje de SAM) o índice 0..2 en el orden de menor a mayor área
 const samPick=(cands,sel)=>sel==="auto"||cands[sel]==null?cands.reduce((b,c)=>c.score>b.score?c:b):cands[sel];
 const SAM_SCALE_TXT=["Chica","Media","Grande"];
+
+// ── Modo «todos los granos»: grilla de puntos, un grano por punto, sin solapes ──
+// Cada punto de la grilla se decodifica solo (si no cae en un grano ya aceptado). Se aceptan las
+// máscaras con buen puntaje y tamaño razonable que no repitan más de 30 % de un grano ya aceptado.
+// Con zoom, la imagen se recorre en zonas que se traslapan 25 %; un grano cortado por el borde de su
+// zona se reintenta al final con la imagen completa.
+const SAM_DENS=[[12,"rápida"],[20,"normal"],[28,"fina"]];
+const SAM_ALL_MIN_SCORE=0.8;
+let SAM_ALL=null;   // {key,labels:Int32Array,w,h}: id de grano por píxel (0 = sin grano)
+let SAM_CANCEL=false;
+const samTiles=(img,zoom)=>{
+  const side=Math.max(256,Math.round(Math.min(img.w,img.h)*0.5));
+  if(!zoom||(side>=img.w&&side>=img.h))return[null];
+  const tw=Math.min(side,img.w),th=Math.min(side,img.h),st=Math.round(side*0.75);
+  const nx=Math.max(1,Math.ceil((img.w-tw)/st)+1),ny=Math.max(1,Math.ceil((img.h-th)/st)+1);
+  const t=[];
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)t.push({x0:nx>1?Math.round(i*(img.w-tw)/(nx-1)):0,y0:ny>1?Math.round(j*(img.h-th)/(ny-1)):0,w:tw,h:th});
+  return t;
+};
+// Decodificación rápida de un punto para el modo «todos los granos»: sin post_process_masks
+// (reescalar las 3 máscaras a resolución completa tarda ~1 s). Se elige la candidata con los logits
+// de 256×256 y sólo esa se lleva a resolución completa, con interpolación bilineal y sólo dentro de su caja.
+// Devuelve {x0,y0,w,h,m:Uint8Array,score} en píxeles de la zona (o de la imagen completa), o null.
+const samDecodeFast=async(p,view,img,win,sel)=>{
+  const{Tensor}=SAM.mod;
+  await encodeSamImage(view,img,win);
+  const{processed,embeddings}=SAM_IMG;
+  const[rh,rw]=processed.reshaped_input_sizes[0];
+  const ow=win?win.w:img.w,oh=win?win.h:img.h;
+  const u=win?(p.x*img.w-win.x0)/win.w:p.x,v=win?(p.y*img.h-win.y0)/win.h:p.y;
+  const{pred_masks,iou_scores}=await SAM.model({...embeddings,input_points:new Tensor("float32",[u*rw,v*rh],[1,1,1,2]),input_labels:new Tensor("int64",[1n],[1,1,1])});
+  const lg=pred_masks.data,sc=iou_scores.data,n=sc.length,S=pred_masks.dims[pred_masks.dims.length-1];
+  const lw=Math.min(S,Math.ceil(rw*S/1024)),lh=Math.min(S,Math.ceil(rh*S/1024));
+  const cands=[];
+  for(let i=0;i<n;i++){
+    const off=i*S*S;let a=0,x0=S,y0=S,x1=-1,y1=-1;
+    for(let y=0;y<lh;y++)for(let x=0;x<lw;x++)if(lg[off+y*S+x]>0){a++;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+    cands.push({i,area:a,score:sc[i],bb:[x0,y0,x1,y1]});
+  }
+  cands.sort((a,b)=>a.area-b.area);
+  const c=samPick(cands,sel);
+  if(!c||!c.area)return null;
+  const off=c.i*S*S,kx=rw*S/1024/ow,ky=rh*S/1024/oh; // píxel original → coordenada de la grilla de logits
+  const X0=Math.max(0,Math.floor((c.bb[0]-1)/kx)),X1=Math.min(ow-1,Math.ceil((c.bb[2]+2)/kx));
+  const Y0=Math.max(0,Math.floor((c.bb[1]-1)/ky)),Y1=Math.min(oh-1,Math.ceil((c.bb[3]+2)/ky));
+  const w=X1-X0+1,h=Y1-Y0+1,m=new Uint8Array(w*h);
+  const L=(x,y)=>lg[off+Math.min(lh-1,Math.max(0,y))*S+Math.min(lw-1,Math.max(0,x))];
+  for(let Y=Y0;Y<=Y1;Y++){
+    const vv=(Y+0.5)*ky-0.5,vy=Math.floor(vv),fy=vv-vy;
+    for(let X=X0;X<=X1;X++){
+      const uu=(X+0.5)*kx-0.5,ux=Math.floor(uu),fx=uu-ux;
+      const val=(L(ux,vy)*(1-fx)+L(ux+1,vy)*fx)*(1-fy)+(L(ux,vy+1)*(1-fx)+L(ux+1,vy+1)*fx)*fy;
+      if(val>0)m[(Y-Y0)*w+(X-X0)]=1;
+    }
+  }
+  return{x0:X0,y0:Y0,w,h,m,score:c.score};
+};
+const samAllGrains=async(view,img,opt)=>{
+  const W0=img.w,H0=img.h,labels=new Int32Array(W0*H0),short=Math.min(W0,H0);
+  const step=short/opt.dens,nx=Math.max(1,Math.round(W0/step)),ny=Math.max(1,Math.round(H0/step));
+  const pts=[];for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)pts.push({x:(i+0.5)/nx,y:(j+0.5)/ny});
+  const tiles=samTiles(img,opt.zones),byTile=tiles.map(()=>[]);
+  // cada punto va a la zona cuyo centro le queda más cerca (así queda lejos de los bordes interiores)
+  pts.forEach(p=>{let b=0,bd=Infinity;tiles.forEach((t,k)=>{const cx=t?(t.x0+t.w/2)/W0:0.5,cy=t?(t.y0+t.h/2)/H0:0.5,d=(p.x-cx)**2+(p.y-cy)**2;if(d<bd){bd=d;b=k;}});byTile[b].push(p);});
+  const minArea=Math.max(20,Math.round((short*0.006)**2)),maxArea=W0*H0*0.25;
+  const grains=[],retry=[],stats={points:pts.length,tried:0,low:0,dup:0,big:0};
+  let lastMsg=0;
+  const say=(m,force)=>{const t=Date.now();if(force||t-lastMsg>400){lastMsg=t;opt.onProgress&&opt.onProgress(m);}};
+  const pass=async(win,list,last,label)=>{
+    const ox=win?win.x0:0,oy=win?win.y0:0;
+    for(let k=0;k<list.length;k++){
+      if(SAM_CANCEL)return;
+      const p=list[k],px=Math.min(W0-1,Math.floor(p.x*W0)),py=Math.min(H0-1,Math.floor(p.y*H0));
+      if(labels[py*W0+px])continue; // ya cae en un grano aceptado
+      say(`${label} · punto ${k+1}/${list.length} · ${grains.length} granos`);
+      const r=await samDecodeFast(p,view,img,win,opt.sel);
+      stats.tried++;
+      if(!r||r.score<SAM_ALL_MIN_SCORE){stats.low++;continue;}
+      let area=0,ov=0,cut=false;
+      for(let yy=0;yy<r.h;yy++)for(let xx=0;xx<r.w;xx++){
+        if(!r.m[yy*r.w+xx])continue;
+        const lx=r.x0+xx,ly=r.y0+yy,X=ox+lx,Y=oy+ly;
+        area++;if(labels[Y*W0+X])ov++;
+        // corte sólo contra bordes interiores de la zona (no contra el borde de la imagen)
+        if(win&&((lx===0&&X>0)||(ly===0&&Y>0)||(lx===win.w-1&&X<W0-1)||(ly===win.h-1&&Y<H0-1)))cut=true;
+      }
+      if(area<minArea){stats.low++;continue;}
+      if(area>maxArea){stats.big++;continue;}
+      if(cut&&!last){retry.push(p);continue;}
+      const free=area-ov;
+      if(ov>0.3*area||free<minArea){stats.dup++;continue;}
+      const id=grains.length+1;let sx=0,sy=0,bx0=W0,by0=H0,bx1=-1,by1=-1;
+      for(let yy=0;yy<r.h;yy++)for(let xx=0;xx<r.w;xx++){
+        if(!r.m[yy*r.w+xx])continue;
+        const X=ox+r.x0+xx,Y=oy+r.y0+yy,idx=Y*W0+X;
+        if(labels[idx])continue;
+        labels[idx]=id;sx+=X;sy+=Y;
+        if(X<bx0)bx0=X;if(X>bx1)bx1=X;if(Y<by0)by0=Y;if(Y>by1)by1=Y;
+      }
+      grains.push({id,area:free,cx:sx/free/W0,cy:sy/free/H0,score:+r.score.toFixed(3),border:bx0===0||by0===0||bx1===W0-1||by1===H0-1});
+    }
+  };
+  for(let t=0;t<tiles.length&&!SAM_CANCEL;t++){
+    if(!byTile[t].length)continue;
+    const label=tiles.length>1?`Zona ${t+1}/${tiles.length}`:"Imagen completa";
+    say(`${label} · preparando…`,true);
+    await pass(tiles[t],byTile[t],tiles[t]===null,label);
+  }
+  if(retry.length&&!SAM_CANCEL){
+    say(`Granos grandes (${retry.length} puntos) · preparando la imagen completa…`,true);
+    await pass(null,retry,true,"Granos grandes");
+  }
+  SAM_ALL={key:samImgKey(view,img),labels,w:W0,h:H0};
+  return{grains,stats,canceled:SAM_CANCEL};
+};
+const hslRgb=(h,s,l)=>{const k=n=>(n+h/30)%12,a=s*Math.min(l,1-l),f=n=>l-a*Math.max(-1,Math.min(k(n)-3,9-k(n),1));return[f(0)*255|0,f(8)*255|0,f(4)*255|0];};
+// Capa de colores (un color por grano, contorno opaco de ~2 px); los granos quitados no se dibujan
+const renderAllGrains=removed=>{
+  const A=SAM_ALL;if(!A)return null;
+  const{w,h,labels}=A,rm=new Set(removed||[]);
+  const cv=document.createElement("canvas");cv.width=w;cv.height=h;
+  const ctx=cv.getContext("2d"),id=ctx.createImageData(w,h),d=id.data,cols=new Map();
+  for(let p=0;p<w*h;p++){
+    const l=labels[p];if(!l||rm.has(l))continue;
+    let c=cols.get(l);if(!c){c=hslRgb((l*137.508)%360,0.75,0.55);cols.set(l,c);}
+    const x=p%w,y=(p-x)/w;
+    const edge=x<2||y<2||x>=w-2||y>=h-2||labels[p-2]!==l||labels[p+2]!==l||labels[p-2*w]!==l||labels[p+2*w]!==l;
+    d[p*4]=c[0];d[p*4+1]=c[1];d[p*4+2]=c[2];d[p*4+3]=edge?255:85;
+  }
+  ctx.putImageData(id,0,0);
+  const url=cv.toDataURL("image/png");cv.width=cv.height=0;
+  return url;
+};
 
 // ── Glosario: contexto + botón "?" ────────────────────────────────────
 const HelpCtx=React.createContext(()=>{});
@@ -925,9 +1059,9 @@ function CalibPanel({calib,draft,ppl,xpl,onStart,onCancel,onImgClick,onLen,onUni
 }
 
 // ── Detección de grano — panel (IA, SlimSAM) ───────────────────────────
-function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,onDismiss,onUndoPt,onClearPts,onSelMask,onSetOpt,onSetNeg}){
+function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,onDismiss,onUndoPt,onClearPts,onSelMask,onSetOpt,onSetNeg,onAllStart,onAllStop,onAllClose,onAllAddSizes,onAllCSV}){
   if(!ppl&&!xpl)return null;
-  const zoom=sam.zoom??true,winFrac=sam.winFrac||0.3,pts=sam.pts||[],sel=sam.maskSel??"auto";
+  const zoom=sam.zoom??true,winFrac=sam.winFrac||0.3,pts=sam.pts||[],sel=sam.maskSel??"auto",all=sam.all;
   const zoomCtl=(
     <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11,color:W.textSec}}>
       <label style={{display:"inline-flex",alignItems:"center",gap:4,cursor:"pointer"}} title="Analiza sólo una ventana alrededor del grano: contornos más finos en granos pequeños">
@@ -961,11 +1095,32 @@ function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,on
     <div style={{background:W.cardBg,border:`1px solid ${W.border}`,borderRadius:10,padding:14,marginTop:14}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10,flexWrap:"wrap",gap:8}}>
         <p style={{margin:0,fontSize:11,fontWeight:600,color:W.accentDk,textTransform:"uppercase",letterSpacing:"0.06em"}}><i className="ti ti-sparkles" style={{marginRight:5}}/>
-          Detección de grano — {sam.view==="xpl"?"XPL":"PPL"}{sam.busy?` · ${sam.busyMsg}`:sam.armed&&!pts.length?" · clic sobre un grano":""}
+          Detección de grano — {sam.view==="xpl"?"XPL":"PPL"}{sam.busy?` · ${sam.busyMsg}`:all?" · todos los granos":sam.armed&&!pts.length?" · clic sobre un grano":""}
         </p>
         <button className="wbtn" style={{fontSize:11,color:W.danger}} onClick={onDismiss}><i className="ti ti-x"/> Cerrar</button>
       </div>
-      {sam.armed&&(
+      {sam.armed&&!all&&!sam.allRun&&(
+        <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginBottom:10,padding:"8px 10px",background:W.rowAlt,borderRadius:8}}>
+          <button className="wbtn-ai" style={{fontSize:11,padding:"4px 10px"}} disabled={sam.busy} onClick={onAllStart} title="Recorre la imagen con una grilla de puntos y separa todos los granos de una vez"><i className="ti ti-grid-dots"/> Todos los granos</button>
+          <select value={sam.dens||20} disabled={sam.busy} onChange={e=>onSetOpt({dens:+e.target.value})} style={{fontSize:11}} title="Puntos de búsqueda por lado: más puntos encuentran granos más chicos, pero demora más">
+            {SAM_DENS.map(([d,t])=><option key={d} value={d}>búsqueda {t} ({d} por lado)</option>)}
+          </select>
+          <select value={sel} disabled={sam.busy} onChange={e=>onSelMask(e.target.value==="auto"?"auto":+e.target.value)} style={{fontSize:11}} title="Qué máscara usar en cada punto: Auto = la más probable según SlimSAM">
+            <option value="auto">máscara auto</option>{SAM_SCALE_TXT.map((t,k)=><option key={k} value={k}>máscara {t.toLowerCase()}</option>)}
+          </select>
+          <label style={{display:"inline-flex",alignItems:"center",gap:4,fontSize:11,color:W.textSec,cursor:"pointer"}} title="Analiza la imagen en zonas que se traslapan: contornos más finos en granos chicos, pero cada zona demora lo mismo que la imagen completa">
+            <input type="checkbox" checked={!!sam.allZones} disabled={sam.busy} onChange={e=>onSetOpt({allZones:e.target.checked})}/> por zonas (más lento)
+          </label>
+          <span style={{fontSize:11,color:W.textTer,flexBasis:"100%"}}>Puede tardar algunos minutos; puedes detenerla y conservar lo encontrado.</span>
+        </div>
+      )}
+      {sam.allRun&&sam.busy&&(
+        <div style={{display:"flex",gap:10,alignItems:"center",marginBottom:10}}>
+          <span style={{fontSize:12,color:W.textSec}}><i className="ti ti-loader-2"/> {sam.busyMsg}</span>
+          <button className="wbtn" style={{fontSize:11,color:W.danger}} onClick={onAllStop}><i className="ti ti-player-stop"/> Detener (conserva lo encontrado)</button>
+        </div>
+      )}
+      {sam.armed&&!all&&!sam.allRun&&(
         <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:10}}>
           <span style={segBox}>
             {seg(!sam.neg,()=>onSetNeg(false),<><i className="ti ti-plus"/> Incluir</>,"Cada clic agrega una zona al grano")}
@@ -980,13 +1135,26 @@ function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,on
       <div style={{position:"relative",maxWidth:520,lineHeight:0,cursor:sam.armed&&!sam.busy?"crosshair":"default",opacity:sam.busy?0.6:1}}
         onClick={e=>click(e,e.shiftKey)} onContextMenu={e=>{e.preventDefault();click(e,true);}}>
         <img src={img.url} alt="" style={{width:"100%",display:"block",borderRadius:8}}/>
+        {all&&<img src={all.url} alt="" style={{position:"absolute",inset:0,width:"100%",height:"100%",borderRadius:8,pointerEvents:"none"}}/>}
         {sam.result&&<img src={sam.result.maskUrl} alt="" style={{position:"absolute",inset:0,width:"100%",height:"100%",borderRadius:8,pointerEvents:"none"}}/>}
         {sam.win&&pts.length>0&&<div title="Zona analizada" style={{position:"absolute",left:pc(sam.win.x0/img.w),top:pc(sam.win.y0/img.h),width:pc(sam.win.w/img.w),height:pc(sam.win.h/img.h),border:"1px dashed rgba(255,255,255,0.85)",boxShadow:"0 0 0 1px rgba(0,0,0,0.35)",boxSizing:"border-box",pointerEvents:"none"}}/>}
         {pts.map((p,i)=>(
           <div key={i} style={{position:"absolute",left:pc(p.x),top:pc(p.y),width:14,height:14,marginLeft:-7,marginTop:-7,borderRadius:"50%",background:p.l?"#3F7A3A":"#B23A3A",border:"2px solid #fff",boxSizing:"border-box",color:"#fff",fontSize:11,lineHeight:"10px",textAlign:"center",fontWeight:700,pointerEvents:"none"}}>{p.l?"+":"−"}</div>
         ))}
       </div>
-      {sam.armed&&<p style={{margin:"6px 0 0",fontSize:11,color:W.textTer,lineHeight:1.4}}>Clic: incluir. Para quitar una zona usa «Excluir», clic derecho o Mayús+clic. Un clic fuera de la zona punteada empieza otro grano.</p>}
+      {all&&(()=>{const kept=all.grains.filter(g=>!all.removed.includes(g.id)),nb=kept.filter(g=>g.border).length,cal=calib&&calib.view===sam.view;return(
+        <div style={{marginTop:10}}>
+          <p style={{margin:"0 0 6px",fontSize:12,color:W.textSec}}><b>{kept.length}</b> granos detectados{nb?` (${nb} tocan el borde de la imagen y no se usan para el tamaño)`:""}{all.removed.length?` · ${all.removed.length} quitados`:""}{all.canceled?" · búsqueda detenida antes de terminar":""}</p>
+          <p style={{margin:"0 0 8px",fontSize:11,color:W.textTer,lineHeight:1.4}}>Clic sobre un grano para quitarlo (por ejemplo, poros, matriz o dos granos unidos); otro clic lo devuelve. Los espacios sin color no se asignaron a ningún grano.</p>
+          <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+            {cal
+              ?<button className="wbtn" style={{fontSize:11}} disabled={all.added||!(kept.length-nb)} onClick={onAllAddSizes}><i className="ti ti-chart-histogram"/> {all.added?"Agregados a la distribución":`Agregar ${kept.length-nb} a distribución de tamaño`}</button>
+              :<span style={{fontSize:11,color:W.textTer}}>Calibra la escala en esta vista para sumarlos a la distribución de tamaño.</span>}
+            <button className="wbtn" style={{fontSize:11}} disabled={!kept.length} onClick={onAllCSV}><i className="ti ti-file-spreadsheet"/> Exportar CSV</button>
+            <button className="wbtn" style={{fontSize:11}} onClick={onAllClose}><i className="ti ti-pointer"/> Volver a grano por grano</button>
+          </div>
+        </div>);})()}
+      {sam.armed&&!all&&<p style={{margin:"6px 0 0",fontSize:11,color:W.textTer,lineHeight:1.4}}>Clic: incluir. Para quitar una zona usa «Excluir», clic derecho o Mayús+clic. Un clic fuera de la zona punteada empieza otro grano.</p>}
       {sam.result?.cut&&<p style={{margin:"8px 0 0",fontSize:11,color:W.danger}}><i className="ti ti-alert-triangle"/> La máscara toca el borde de la zona analizada: el grano puede estar cortado. Usa una ventana más grande o desactiva el zoom.</p>}
       {sam.result&&cands&&cands.length>1&&(
         <div style={{display:"flex",gap:8,alignItems:"center",marginTop:10,flexWrap:"wrap"}}>
@@ -1781,7 +1949,7 @@ function App(){
   const updSam=p=>setSamples(prev=>prev.map(x=>x.id===aid?{...x,sam:{...x.sam,...p}}:x));
   const samStart=async view=>{
     const zoom=s.sam.zoom??true;
-    updSam({view,armed:false,busy:true,busyMsg:"Cargando modelo IA…",error:null,result:null,pts:[],win:null});
+    updSam({view,armed:false,busy:true,busyMsg:"Cargando modelo IA…",error:null,result:null,pts:[],win:null,all:null});
     try{
       await loadSamModel();
       if(!zoom){updSam({busyMsg:"Preparando imagen…"});await encodeSamImage(view,view==="xpl"?s.xpl:s.ppl);}
@@ -1807,6 +1975,7 @@ function App(){
   };
   const samImgClick=(x,y,negClick)=>{
     const st=s.sam,img=st.view==="xpl"?s.xpl:s.ppl,zoom=st.zoom??true;
+    if(st.all)return samAllToggle(x,y);
     let pts=st.pts||[],win=zoom?st.win||null:null;
     if(zoom&&pts.length&&(negClick||st.neg)&&win&&!samInWin(x,y,img,win)){
       updSam({error:"Ese punto está fuera de la zona analizada (recuadro punteado). Para excluir, haz clic dentro del recuadro; para otro grano, usa «Nuevo grano»."});return;
@@ -1846,7 +2015,7 @@ function App(){
       else if(!clfRef.current)alert("Para identificar: entrena el modelo local o pega una API key en la pestaña IA.");
     }
   };
-  const samDismiss=()=>upd({sam:{...SAM_INIT,zoom:s.sam.zoom??true,winFrac:s.sam.winFrac||0.3}});
+  const samDismiss=()=>{SAM_CANCEL=true;SAM_ALL=null;upd({sam:{...SAM_INIT,zoom:s.sam.zoom??true,winFrac:s.sam.winFrac||0.3,dens:s.sam.dens||20}});};
   const samAddGrain=()=>{
     const r=s.sam.result;
     if(!r||!s.calib||s.calib.view!==s.sam.view)return;
@@ -1856,6 +2025,49 @@ function App(){
   };
   const removeGrain=id=>upd({grainSizes:s.grainSizes.filter(g=>g.id!==id)});
   const clearGrains=()=>{pushUndo("Vaciar distribución de tamaño de grano");upd({grainSizes:[]});};
+  // ── Modo «todos los granos» ──
+  const samAllStart=async()=>{
+    const st=s.sam,view=st.view,img=view==="xpl"?s.xpl:s.ppl;
+    SAM_CANCEL=false;
+    updSam({busy:true,allRun:true,busyMsg:"Buscando granos…",error:null,result:null,pts:[],win:null,all:null});
+    try{
+      await loadSamModel();
+      const r=await samAllGrains(view,img,{zones:!!st.allZones,dens:st.dens||20,sel:st.maskSel??"auto",onProgress:m=>updSam({busyMsg:m})});
+      if(!r.grains.length){updSam({busy:false,allRun:false,error:r.canceled?null:"No se encontraron granos con confianza suficiente. Prueba la búsqueda «fina», otro tamaño de máscara o «por zonas»."});return;}
+      updSam({busy:false,allRun:false,all:{grains:r.grains,removed:[],url:renderAllGrains([]),stats:r.stats,canceled:r.canceled,added:false}});
+    }catch(e){
+      updSam({busy:false,allRun:false,error:"No se pudo completar la búsqueda de granos. "+(e?.message||"")});
+    }
+  };
+  const samAllStop=()=>{SAM_CANCEL=true;updSam({busyMsg:"Deteniendo…"});};
+  const samAllToggle=(x,y)=>{
+    const a=s.sam.all,img=s.sam.view==="xpl"?s.xpl:s.ppl,A=SAM_ALL;
+    if(!a)return;
+    if(!A||A.key!==samImgKey(s.sam.view,img)){updSam({error:"Para quitar granos con un clic, vuelve a ejecutar «Todos los granos»."});return;}
+    const id=A.labels[Math.min(A.h-1,Math.floor(y*A.h))*A.w+Math.min(A.w-1,Math.floor(x*A.w))];
+    if(!id)return;
+    const removed=a.removed.includes(id)?a.removed.filter(r=>r!==id):[...a.removed,id];
+    updSam({error:null,all:{...a,removed,url:renderAllGrains(removed)}});
+  };
+  const samAllClose=()=>{SAM_ALL=null;updSam({all:null,error:null});};
+  const samAllKept=(a,withBorder)=>a.grains.filter(g=>!a.removed.includes(g.id)&&(withBorder||!g.border));
+  const samAllAddSizes=()=>{
+    const a=s.sam.all;
+    if(!a||!s.calib||s.calib.view!==s.sam.view)return;
+    const nu=samAllKept(a,false).map(g=>({id:newId(),diam:2*Math.sqrt(g.area/Math.PI)/s.calib.pxPerUnit,unit:s.calib.unit}));
+    upd({grainSizes:[...s.grainSizes,...nu],sam:{...s.sam,all:{...a,added:true}}});
+  };
+  const samAllCSV=()=>{
+    const a=s.sam.all;if(!a)return;
+    const cal=s.calib&&s.calib.view===s.sam.view?s.calib:null,img=s.sam.view==="xpl"?s.xpl:s.ppl;
+    const kept=samAllKept(a,true);
+    const lines=[`# granos detectados por IA (SlimSAM) · vista ${s.sam.view==="xpl"?"XPL":"PPL"} · imagen ${img.w}x${img.h} px`,
+      `# ${kept.length} granos (${kept.filter(g=>g.border).length} tocan el borde de la imagen: su tamaño está truncado)`,
+      "grano,x_pct,y_pct,area_px2,diam_equiv_px"+(cal?`,area_${cal.unit}2,diam_equiv_${cal.unit}`:"")+",toca_borde,score"];
+    kept.forEach((g,i)=>{const dpx=2*Math.sqrt(g.area/Math.PI);lines.push([i+1,(g.cx*100).toFixed(2),(g.cy*100).toFixed(2),g.area,dpx.toFixed(1)].concat(cal?[(g.area/cal.pxPerUnit**2).toFixed(2),(dpx/cal.pxPerUnit).toFixed(2)]:[]).concat([g.border?"si":"no",g.score]).join(","));});
+    const blob=new Blob([lines.join("\n")],{type:"text/csv"});
+    const el=document.createElement("a");el.href=URL.createObjectURL(blob);el.download=`granos_${s.sam.view}.csv`;el.click();
+  };
 
   const withCoords=samples.filter(x=>parseUTM(x.meta));
 
@@ -2361,7 +2573,7 @@ ${AI_ROCK_SCHEMA}`}];
                   onSetMode={setSpotMode} onSetView={setSpotsView} onImgClick={spotImgClick} onFinishDraft={finishSpotDraft} onCancelDraft={cancelSpotDraft} onOpenEdit={spotOpenEdit} onUpdSpot={updSpot}
                   onDeleteSpot={deleteSpot} onCloseEdit={closeSpotEdit} onAddPhoto={addSpotPhoto} onRemovePhoto={removeSpotPhoto}
                   hasClf={!!ls.clf} classStatusMap={classStatusMap} onIdentify={(id,mode)=>identifyZone(id,mode)} onZoneUse={zoneUse} onZoneCreate={zoneCreate}/>
-                <SamPanel sam={s.sam} ppl={s.ppl} xpl={s.xpl} calib={s.calib} onStart={samStart} onImgClick={samImgClick} onSaveSpot={samSaveSpot} onAddGrain={samAddGrain} onDismiss={samDismiss}
+                <SamPanel sam={s.sam} ppl={s.ppl} xpl={s.xpl} calib={s.calib} onStart={samStart} onImgClick={samImgClick} onSaveSpot={samSaveSpot} onAddGrain={samAddGrain} onDismiss={samDismiss} onAllStart={samAllStart} onAllStop={samAllStop} onAllClose={samAllClose} onAllAddSizes={samAllAddSizes} onAllCSV={samAllCSV}
                   onUndoPt={samUndoPt} onClearPts={samClearPts} onSelMask={samSelMask} onSetOpt={samSetOpt} onSetNeg={n=>updSam({neg:n})}/>
                 <GrainSizePanel grains={s.grainSizes} onRemove={removeGrain} onClear={clearGrains}/>
               </div>
