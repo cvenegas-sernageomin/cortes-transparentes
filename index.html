@@ -330,7 +330,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 <script type="text/babel" data-presets="react">
 const { useState, useRef, useEffect, useMemo } = React;
 
-const APP_VERSION="v17";
+const APP_VERSION="v18";
 
 const W = {
   pageBg:"#F5F0E8",sidebarBg:"#EAE3D6",sidebarAct:"#DDD4C2",
@@ -766,14 +766,58 @@ const runSamDecode=async(pts,view,img,win=null)=>{
   return cands.sort((a,b)=>a.area-b.area);
 };
 // Máscara candidata i como PNG semitransparente del tamaño de la imagen completa
+// Máscara candidata i como PNG del tamaño de la imagen completa: relleno suave + contorno amarillo
+// grueso (se ve aunque el grano sea chico o la foto tenga muchos colores).
+const samMaskOn=(L,i,x,y)=>x>=0&&y>=0&&x<L.w&&y<L.h&&L.data[L.n*(y*L.w+x)+i]===1;
 const renderSamMask=i=>{
   const L=SAM_LAST;if(!L)return null;
   const cv=document.createElement("canvas");cv.width=L.imgW;cv.height=L.imgH;
-  const ctx=cv.getContext("2d"),id=ctx.createImageData(L.w,L.h);
-  for(let p=0;p<L.w*L.h;p++)if(L.data[L.n*p+i]===1){id.data[p*4]=196;id.data[p*4+1]=154;id.data[p*4+2]=82;id.data[p*4+3]=140;}
+  const ctx=cv.getContext("2d"),id=ctx.createImageData(L.w,L.h),d=id.data;
+  const th=Math.max(2,Math.round(Math.max(L.imgW,L.imgH)/350)); // ~1,5 px en pantalla
+  for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){
+    if(!samMaskOn(L,i,x,y))continue;
+    let edge=false;
+    for(let k=1;k<=th&&!edge;k++)edge=!samMaskOn(L,i,x-k,y)||!samMaskOn(L,i,x+k,y)||!samMaskOn(L,i,x,y-k)||!samMaskOn(L,i,x,y+k);
+    const q=(y*L.w+x)*4;
+    if(edge){d[q]=255;d[q+1]=214;d[q+2]=0;d[q+3]=255;}else{d[q]=255;d[q+1]=214;d[q+2]=0;d[q+3]=70;}
+  }
   ctx.putImageData(id,L.win?L.win.x0:0,L.win?L.win.y0:0);
   const url=cv.toDataURL("image/png");cv.width=cv.height=0;
   return url;
+};
+// Caja de la máscara i en píxeles de la imagen completa
+const samMaskBox=i=>{
+  const L=SAM_LAST;if(!L)return null;
+  let x0=1e9,y0=1e9,x1=-1,y1=-1;
+  for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++)if(L.data[L.n*(y*L.w+x)+i]===1){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+  if(x1<0)return null;
+  const ox=L.win?L.win.x0:0,oy=L.win?L.win.y0:0;
+  return{x0:ox+x0,y0:oy+y0,x1:ox+x1,y1:oy+y1};
+};
+// Ampliación del grano: recorte cuadrado de la foto alrededor de la máscara (con el contraste elegido)
+// y el borde reconocido dibujado encima en amarillo, a 300 px.
+const renderSamZoom=async(i,imgUrl,contrast=1)=>{
+  const L=SAM_LAST,b=samMaskBox(i);if(!L||!b)return null;
+  const gw=b.x1-b.x0+1,gh=b.y1-b.y0+1,side=Math.min(Math.max(L.imgW,L.imgH),Math.max(48,Math.round(Math.max(gw,gh)*1.8)));
+  const cx=(b.x0+b.x1)/2,cy=(b.y0+b.y1)/2,sx0=Math.round(cx-side/2),sy0=Math.round(cy-side/2);
+  const OUT=300,k=OUT/side;
+  const im=await loadHtmlImage(imgUrl);
+  const cv=document.createElement("canvas");cv.width=cv.height=OUT;
+  const ctx=cv.getContext("2d");
+  ctx.fillStyle="#000";ctx.fillRect(0,0,OUT,OUT);
+  ctx.imageSmoothingEnabled=side<OUT?false:true; // granos chicos: píxeles nítidos, sin difuminar
+  ctx.drawImage(im,sx0,sy0,side,side,0,0,OUT,OUT);
+  if(contrast!==1){const id=ctx.getImageData(0,0,OUT,OUT),d=id.data;for(let q=0;q<d.length;q+=4){d[q]=(d[q]-128)*contrast+128;d[q+1]=(d[q+1]-128)*contrast+128;d[q+2]=(d[q+2]-128)*contrast+128;}ctx.putImageData(id,0,0);}
+  // borde: cada píxel del contorno de la máscara como un cuadrito amarillo
+  const ox=L.win?L.win.x0:0,oy=L.win?L.win.y0:0,cell=Math.max(1.5,k);
+  ctx.fillStyle="rgba(255,214,0,0.95)";
+  for(let y=b.y0-oy;y<=b.y1-oy;y++)for(let x=b.x0-ox;x<=b.x1-ox;x++){
+    if(!samMaskOn(L,i,x,y))continue;
+    if(samMaskOn(L,i,x-1,y)&&samMaskOn(L,i,x+1,y)&&samMaskOn(L,i,x,y-1)&&samMaskOn(L,i,x,y+1))continue;
+    ctx.fillRect((ox+x-sx0)*k,(oy+y-sy0)*k,cell,cell);
+  }
+  const url=cv.toDataURL("image/jpeg",0.9);cv.width=cv.height=0;
+  return{url,side,box:b};
 };
 // sel: "auto" (mejor puntaje de SAM) o índice 0..2 en el orden de menor a mayor área
 const samPick=(cands,sel)=>sel==="auto"||cands[sel]==null?cands.reduce((b,c)=>c.score>b.score?c:b):cands[sel];
@@ -1100,7 +1144,7 @@ function CalibPanel({calib,draft,ppl,xpl,onStart,onCancel,onImgClick,onLen,onUni
 }
 
 // ── Detección de grano — panel (IA, SlimSAM) ───────────────────────────
-function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,onDismiss,onUndoPt,onClearPts,onSelMask,onSetOpt,onSetNeg,onAllStart,onAllStop,onAllClose,onAllAddSizes,onAllCSV,onSetContrast,onSetFill}){
+function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,onDismiss,onUndoPt,onClearPts,onSelMask,onSetOpt,onSetNeg,onAllStart,onAllStop,onAllClose,onAllAddSizes,onAllCSV,onSetContrast,onSetFill,idSpot,statusMap,onZoneUse,onZoneCreate}){
   if(!ppl&&!xpl)return null;
   const zoom=sam.zoom??true,winFrac=sam.winFrac||0.3,pts=sam.pts||[],sel=sam.maskSel??"auto",all=sam.all,live=sam.allRun?sam.live:null;
   const zoomCtl=(
@@ -1191,11 +1235,19 @@ function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,on
         {live&&sam.showFill!==false&&<img src={live.url} alt="" style={{position:"absolute",inset:0,width:"100%",height:"100%",borderRadius:8,pointerEvents:"none"}}/>}
         {all&&sam.showFill!==false&&<img src={all.url} alt="" style={{position:"absolute",inset:0,width:"100%",height:"100%",borderRadius:8,pointerEvents:"none"}}/>}
         {sam.result&&<img src={sam.result.maskUrl} alt="" style={{position:"absolute",inset:0,width:"100%",height:"100%",borderRadius:8,pointerEvents:"none"}}/>}
+        {sam.result?.zoom?.box&&(()=>{const b=sam.result.zoom.box,bw=(b.x1-b.x0+1)/img.w*100,bh=(b.y1-b.y0+1)/img.h*100;return(
+          <div title="Grano reconocido" style={{position:"absolute",left:pc((b.x0+b.x1)/2/img.w),top:pc((b.y0+b.y1)/2/img.h),width:`max(30px, ${bw*1.4}%)`,height:`max(30px, ${bh*1.4}%)`,transform:"translate(-50%,-50%)",border:"2px dashed #FFD600",borderRadius:"50%",boxShadow:"0 0 0 1px rgba(0,0,0,0.5)",pointerEvents:"none"}}/>);})()}
         {sam.win&&pts.length>0&&<div title="Zona analizada" style={{position:"absolute",left:pc(sam.win.x0/img.w),top:pc(sam.win.y0/img.h),width:pc(sam.win.w/img.w),height:pc(sam.win.h/img.h),border:"1px dashed rgba(255,255,255,0.85)",boxShadow:"0 0 0 1px rgba(0,0,0,0.35)",boxSizing:"border-box",pointerEvents:"none"}}/>}
         {pts.map((p,i)=>(
           <div key={i} style={{position:"absolute",left:pc(p.x),top:pc(p.y),width:14,height:14,marginLeft:-7,marginTop:-7,borderRadius:"50%",background:p.l?"#3F7A3A":"#B23A3A",border:"2px solid #fff",boxSizing:"border-box",color:"#fff",fontSize:11,lineHeight:"10px",textAlign:"center",fontWeight:700,pointerEvents:"none"}}>{p.l?"+":"−"}</div>
         ))}
       </div>
+      {!all&&!live&&sam.result?.zoom&&(
+        <div style={{flex:"0 1 260px",maxWidth:300}}>
+          <img src={sam.result.zoom.url} alt="Grano reconocido, ampliado" style={{width:"100%",display:"block",borderRadius:8,border:`1px solid ${W.border}`}}/>
+          <p style={{margin:"4px 0 0",fontSize:10.5,color:W.textTer,lineHeight:1.4}}>Grano reconocido, ampliado (recuadro de {sam.result.zoom.side} px de la foto). En amarillo, el borde que reconoció la IA.</p>
+        </div>
+      )}
       {(all||live)&&(
         <div style={{flex:"1 1 300px",maxWidth:520}}>
           <div style={{position:"relative",lineHeight:0,cursor:all&&!sam.busy?"crosshair":"default",border:`1px solid ${W.border}`,borderRadius:8,overflow:"hidden"}} onClick={e=>click(e,false)} title={all?"Clic sobre un grano para quitarlo o devolverlo":""}>
@@ -1234,11 +1286,19 @@ function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,on
           <span style={{fontSize:12,color:W.textSec}}>
             Área ≈ {sam.result.areaPx.toLocaleString()} px²{calib&&calib.view===sam.view?` (~${(sam.result.areaPx/(calib.pxPerUnit*calib.pxPerUnit)).toFixed(1)} ${calib.unit}²)`:""} · score {sam.result.score.toFixed(2)}
           </span>
-          <button className="wbtn" style={{fontSize:11}} onClick={()=>onSaveSpot(false)}><i className="ti ti-map-pin-plus"/> Guardar como anotación</button>
-          <button className="wbtn-ai" style={{fontSize:11,padding:"4px 10px"}} onClick={()=>onSaveSpot(true)}><i className="ti ti-search"/> Identificar este grano</button>
+          <button className="wbtn" style={{fontSize:11}} disabled={!!sam.result.spotId} onClick={()=>onSaveSpot(false)}><i className="ti ti-map-pin-plus"/> {sam.result.spotId?"Guardado como anotación":"Guardar como anotación"}</button>
+          <button className="wbtn-ai" style={{fontSize:11,padding:"4px 10px"}} disabled={!!idSpot?.zone?.busy} onClick={()=>onSaveSpot(true)}><i className="ti ti-search"/> {idSpot?.zone?.busy?"Identificando…":idSpot?"Identificar de nuevo":"Identificar este grano"}</button>
           {calib&&calib.view===sam.view
             ?<button className="wbtn" style={{fontSize:11}} onClick={onAddGrain}><i className="ti ti-chart-histogram"/> Agregar a distribución de tamaño</button>
             :<span style={{fontSize:11,color:W.textTer}}>Calibra la escala en esta vista para sumarlo a la distribución de tamaño.</span>}
+        </div>
+      )}
+      {sam.result&&idSpot&&(
+        <div style={{marginTop:10}}>
+          <p style={{margin:"0 0 6px",fontSize:11,fontWeight:600,color:W.accentDk}}><i className="ti ti-search"/> Identificación de este grano</p>
+          {idSpot.zone?<ZoneResults res={idSpot.zone} status={statusMap} onUse={n=>onZoneUse(idSpot.id,n)} onCreate={n=>onZoneCreate(idSpot.id,n)}/>
+            :<p style={{margin:0,fontSize:11,color:W.textTer}}>Identificando…</p>}
+          <p style={{margin:"6px 0 0",fontSize:10.5,color:W.textTer}}>Quedó guardado como anotación (sección Anotaciones). La API puede tardar 10–40 s; el modelo local, unos segundos.</p>
         </div>
       )}
     </div>
@@ -2028,12 +2088,13 @@ function App(){
     if(!pts.length){updSam({pts,win,result:null,error:null});return;}
     SAM_CONTRAST=s.sam.contrast||1;
     const nuevo=!SAM_IMG||SAM_IMG.key!==samWinKey(view,img,win);
-    updSam({busy:true,busyMsg:nuevo?(win?"Preparando la zona…":"Preparando imagen…"):"Analizando…",pts,win,error:null});
+    updSam({busy:true,busyMsg:nuevo?(win?"Preparando la zona…":"Preparando imagen…"):"Analizando…",pts,win,error:null,idSpotId:null});
     try{
       const cands=await runSamDecode(pts,view,img,win);
       const pick=samPick(cands,sel);
       if(!pick.area){updSam({busy:false,result:null,error:"SlimSAM no encontró un grano con esos puntos. Prueba otro punto o quita el último."});return;}
-      updSam({busy:false,result:{x:pick.cx,y:pick.cy,areaPx:pick.area,score:pick.score,cut:pick.cut,maskUrl:renderSamMask(pick.i),cands}});
+      const zoom=await renderSamZoom(pick.i,img.url,s.sam.contrast||1).catch(()=>null);
+      updSam({busy:false,result:{x:pick.cx,y:pick.cy,areaPx:pick.area,score:pick.score,cut:pick.cut,maskUrl:renderSamMask(pick.i),zoom,cands}});
     }catch(e){
       updSam({busy:false,error:"No se pudo analizar ese punto. "+(e?.message||"")});
     }
@@ -2055,31 +2116,40 @@ function App(){
   };
   const samUndoPt=()=>samDecodeWith((s.sam.pts||[]).slice(0,-1),s.sam.win,s.sam.maskSel??"auto");
   const samClearPts=()=>updSam({pts:[],result:null,error:null});
-  const samSelMask=sel=>{
+  const samSelMask=async sel=>{
     const r=s.sam.result;
     if(!r?.cands)return updSam({maskSel:sel});
-    const pick=samPick(r.cands,sel);
-    updSam({maskSel:sel,result:{...r,x:pick.cx,y:pick.cy,areaPx:pick.area,score:pick.score,cut:pick.cut,maskUrl:renderSamMask(pick.i)}});
+    const pick=samPick(r.cands,sel),img=s.sam.view==="xpl"?s.xpl:s.ppl;
+    const zoom=await renderSamZoom(pick.i,img.url,s.sam.contrast||1).catch(()=>null);
+    updSam({maskSel:sel,result:{...r,x:pick.cx,y:pick.cy,areaPx:pick.area,score:pick.score,cut:pick.cut,maskUrl:renderSamMask(pick.i),zoom}});
   };
   // cambiar el zoom o el tamaño de ventana obliga a empezar el grano de nuevo
   const samSetOpt=p=>updSam({...p,pts:[],win:null,result:null,error:null});
   const samSaveSpot=(identify)=>{
     const r=s.sam.result;
     if(!r)return;
+    if(identify&&!clfRef.current&&!activeKey()){
+      updSam({error:"Para identificar: entrena el modelo local (pestaña Modelo local) o pega una API key en la pestaña IA."});return;
+    }
+    // «Identificar» deja el grano a la vista y muestra el resultado aquí mismo; si ya se guardó, reusa esa anotación
+    if(identify&&r.spotId&&s.spots.some(x=>x.id===r.spotId)){
+      if(clfRef.current)identifyZone(r.spotId,"local");
+      if(activeKey())identifyZone(r.spotId,"api");
+      updSam({idSpotId:r.spotId,error:null});return;
+    }
     const areaTxt=`Área detectada por IA (SlimSAM): ~${r.areaPx.toLocaleString()} px²`+((s.calib&&s.calib.view===s.sam.view)?` (~${(r.areaPx/(s.calib.pxPerUnit*s.calib.pxPerUnit)).toFixed(1)} ${s.calib.unit}²)`:"");
     const img=s.sam.view==="xpl"?s.xpl:s.ppl;
     // recorte ~1,6 veces el diámetro equivalente del grano detectado
     const cropSide=Math.min(0.5,Math.max(0.05,2*Math.sqrt(r.areaPx/Math.PI)*1.6/Math.min(img.w,img.h)));
     const sp={id:newId(),view:s.sam.view,geom:"point",pts:[{x:r.x,y:r.y}],cropSide,label:"",type:"",note:areaTxt,mineralId:"",photos:[]};
     const spots=[...s.spots,sp];
-    upd({spots,spotEditId:sp.id,spotsView:sp.view,sam:{...s.sam,result:null,pts:[]}});
-    if(identify){
-      const sx={...s,spots};
-      if(clfRef.current)identifyZone(sp.id,"local",sx);
-      if(activeKey())identifyZone(sp.id,"api",sx);
-      else if(!clfRef.current)alert("Para identificar: entrena el modelo local o pega una API key en la pestaña IA.");
-    }
+    if(!identify){upd({spots,spotEditId:sp.id,spotsView:sp.view,sam:{...s.sam,result:null,pts:[],idSpotId:null}});return;}
+    upd({spots,spotsView:sp.view,sam:{...s.sam,error:null,idSpotId:sp.id,result:{...r,spotId:sp.id}}});
+    const sx={...s,spots};
+    if(clfRef.current)identifyZone(sp.id,"local",sx);
+    if(activeKey())identifyZone(sp.id,"api",sx);
   };
+
   const samDismiss=()=>{SAM_CANCEL=true;SAM_ALL=null;upd({sam:{...SAM_INIT,zoom:s.sam.zoom??true,winFrac:s.sam.winFrac||0.3,dens:s.sam.dens||20,contrast:s.sam.contrast||1}});};
   const samAddGrain=()=>{
     const r=s.sam.result;
@@ -2640,6 +2710,7 @@ ${AI_ROCK_SCHEMA}`}];
                   onDeleteSpot={deleteSpot} onCloseEdit={closeSpotEdit} onAddPhoto={addSpotPhoto} onRemovePhoto={removeSpotPhoto}
                   hasClf={!!ls.clf} classStatusMap={classStatusMap} onIdentify={(id,mode)=>identifyZone(id,mode)} onZoneUse={zoneUse} onZoneCreate={zoneCreate}/>
                 <SamPanel sam={s.sam} ppl={s.ppl} xpl={s.xpl} calib={s.calib} onStart={samStart} onImgClick={samImgClick} onSaveSpot={samSaveSpot} onAddGrain={samAddGrain} onDismiss={samDismiss} onAllStart={samAllStart} onAllStop={samAllStop} onAllClose={samAllClose} onAllAddSizes={samAllAddSizes} onAllCSV={samAllCSV} onSetContrast={v=>updSam({contrast:v})} onSetFill={v=>updSam({showFill:v})}
+                  idSpot={s.sam.idSpotId?s.spots.find(x=>x.id===s.sam.idSpotId):null} statusMap={classStatusMap} onZoneUse={zoneUse} onZoneCreate={zoneCreate}
                   onUndoPt={samUndoPt} onClearPts={samClearPts} onSelMask={samSelMask} onSetOpt={samSetOpt} onSetNeg={n=>updSam({neg:n})}/>
                 <GrainSizePanel grains={s.grainSizes} onRemove={removeGrain} onClear={clearGrains}/>
               </div>
