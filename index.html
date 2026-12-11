@@ -330,7 +330,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 <script type="text/babel" data-presets="react">
 const { useState, useRef, useEffect, useMemo } = React;
 
-const APP_VERSION="v19";
+const APP_VERSION="v20";
 
 const W = {
   pageBg:"#F5F0E8",sidebarBg:"#EAE3D6",sidebarAct:"#DDD4C2",
@@ -1889,7 +1889,10 @@ function LocalModelPanel({ls,onRetrain,onEvaluate,onExport,onImport,onDeleteClas
         La exactitud se mide <b>dejando fuera un corte completo</b>, y la curva de aprendizaje estima cuántos ejemplos bastan para cada clase
         (línea verde: n óptimo; roja: los que tienes; punteada: error mínimo alcanzable).
         <div style={{marginTop:8}}>
-          {ls.base?<span>Modelo base preentrenado: <b>{ls.base.meta?.clases?.length||0} clases</b>{ls.base.meta?.fuentes?.length?` (${ls.base.meta.fuentes.map(f=>f.nombre).join(", ")})`:""}.</span>
+          {ls.base?<span>Modelo base preentrenado: <b>{ls.base.meta?.clases?.length||0} clases</b>, con {ls.base.meta?.ejemplosPorClase||20} ejemplos de referencia por clase
+            {ls.base.meta?.metricas?.exactitud_balanceada!=null&&<> · acierta ~{Math.round(ls.base.meta.metricas.exactitud_balanceada*100)} % en promedio por clase con láminas que no vio (mejor en dolomita, bioclastos y feldespato alcalino; débil en ortoclasa, feldespato indiferenciado y cuarzo)</>}.
+            {" "}Se entrenó con cortes públicos casi todos sedimentarios: con tus cortes etiquetados mejora para tus rocas y tu microscopio.
+            {ls.base.meta?.fuentes?.length>0&&<span style={{display:"block",marginTop:4,fontSize:10.5,color:W.textTer}}>Fuentes: {ls.base.meta.fuentes.map((f,i)=><span key={i}>{i?"; ":""}<a href={f.url} target="_blank" rel="noopener">{f.nombre}</a> ({f.licencia})</span>)}. Licencia del modelo base: {ls.base.meta.licencia||"ver MODELO.md"} · <a href="vendor/modelo-base/MODELO.md" target="_blank" rel="noopener">detalles</a>.</span>}</span>
             :<span>Sin modelo base preentrenado: el modelo aprende sólo de tus ejemplos.</span>}
         </div>
       </div>

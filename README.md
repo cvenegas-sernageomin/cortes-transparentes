@@ -42,6 +42,23 @@ La biblioteca vive en el navegador (IndexedDB): respáldala con **Respaldar bibl
 (.zip) e impórtala en otro equipo. Si existe `vendor/modelo-base/` (modelo preentrenado
 con datos públicos), el clasificador parte de él.
 
+### Modelo base preentrenado (`vendor/modelo-base/`)
+
+Trae 23 clases y 20 vectores de referencia por clase, calculados con el mismo DINOv2-small
+que usa la app. Se entrenó con dos conjuntos públicos:
+
+- **LITHOS** (Ruiz Puentes et al., 2025, NeurIPS Datasets and Benchmarks; arXiv:2511.00328),
+  licencia CC BY-NC-SA 4.0 — 105.802 granos de 580 láminas, casi todas sedimentarias.
+- **Registered Angular Mineral Segmentation Dataset** (Zhu y Yang, 2026,
+  doi:10.6084/m9.figshare.33122762), derivado del conjunto de láminas de la Universidad de
+  Nanjing, licencia CC BY 4.0.
+
+Por la cláusula «compartir igual» de LITHOS, los archivos de `vendor/modelo-base/` se
+distribuyen bajo **CC BY-NC-SA 4.0**. Exactitud medida dejando fuera láminas completas:
+~48 % en promedio por clase (detalle por clase en `vendor/modelo-base/MODELO.md`). Es un
+punto de partida: la app no resuelve ninguna clase sólo con el modelo base hasta que agregues
+ejemplos de tus propios cortes.
+
 La estimación de alteración desde el conteo usa reglas de ensamble (revisadas por
 petrografía) y excluye minerales que en rocas sedimentarias o metamórficas son primarios.
 Las pruebas de la parte matemática se corren con `node tests/ia-local.test.js`.
