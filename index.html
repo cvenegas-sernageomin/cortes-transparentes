@@ -330,7 +330,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 <script type="text/babel" data-presets="react">
 const { useState, useRef, useEffect, useMemo } = React;
 
-const APP_VERSION="v18";
+const APP_VERSION="v19";
 
 const W = {
   pageBg:"#F5F0E8",sidebarBg:"#EAE3D6",sidebarAct:"#DDD4C2",
@@ -538,7 +538,7 @@ const AI_ROCK_SCHEMA=`{
  "description":""
 }`;
 
-const SAM_INIT={view:null,armed:false,busy:false,busyMsg:"",error:null,result:null,pts:[],win:null,neg:false,zoom:true,winFrac:0.3,maskSel:"auto",all:null,allRun:false,dens:20,allZones:false,contrast:1,live:null};
+const SAM_INIT={view:null,armed:false,busy:false,busyMsg:"",error:null,result:null,pts:[],win:null,neg:false,zoom:true,winFrac:0.3,maskSel:"cristal",all:null,allRun:false,dens:20,allZones:false,contrast:1,live:null};
 // ── Data ────────────────────────────────────────────────────────────
 let uid=2;
 const mkS=n=>({
@@ -742,6 +742,18 @@ const encodeSamImage=async(view,img,win=null)=>{
   SAM_IMG={key,processed,embeddings};
   return SAM_IMG;
 };
+let SAM_PIX=null; // {key,data}: píxeles RGBA de la zona analizada (colores originales)
+const samWinPixels=async(img,win,w,h)=>{
+  const key=img.url.length+":"+(win?`${win.x0},${win.y0},${win.w}x${win.h}`:"full")+`:${w}x${h}`;
+  if(SAM_PIX&&SAM_PIX.key===key)return SAM_PIX.data;
+  try{
+    const im=await loadHtmlImage(img.url),r=win||{x0:0,y0:0,w:img.w,h:img.h};
+    const cv=document.createElement("canvas");cv.width=w;cv.height=h;
+    const ctx=cv.getContext("2d");ctx.drawImage(im,r.x0,r.y0,r.w,r.h,0,0,w,h);
+    const data=ctx.getImageData(0,0,w,h).data;cv.width=cv.height=0;
+    SAM_PIX={key,data};return data;
+  }catch(e){return null;}
+};
 let SAM_LAST=null; // última decodificación: {data,w,h,n,win,imgW,imgH}
 // pts: [{x,y,l}] normalizados a la imagen completa; l=1 incluir, l=0 excluir.
 // Devuelve las candidatas de SAM de menor a mayor área: [{i,area,score,cx,cy}] (área en px de la imagen guardada, centroide normalizado).
@@ -759,13 +771,47 @@ const runSamDecode=async(pts,view,img,win=null)=>{
   const mask=RawImage.fromTensor(masks[0][0]); // una máscara candidata por canal, binaria 0/1
   const scores=iou_scores.data,n=scores.length,w=mask.width,h=mask.height,data=mask.data;
   const ox=win?win.x0:0,oy=win?win.y0:0;
-  const acc=[...Array(n)].map((_,i)=>({i,area:0,score:scores[i],sx:0,sy:0,edge:0}));
-  for(let p=0;p<w*h;p++){const px=p%w,py=(p-px)/w,border=px===0||py===0||px===w-1||py===h-1;for(let i=0;i<n;i++)if(data[n*p+i]===1){const c=acc[i];c.area++;c.sx+=px;c.sy+=py;if(border)c.edge++;}}
-  const cands=acc.map(c=>({i:c.i,area:c.area,score:c.score,cut:!!win&&c.edge>0&&(win.w<img.w||win.h<img.h),cx:c.area?(ox+c.sx/c.area)/img.w:null,cy:c.area?(oy+c.sy/c.area)/img.h:null}));
+  const pix=await samWinPixels(img,win,w,h); // colores originales de la zona, para «cristal completo»
+  const acc=[...Array(n)].map((_,i)=>({i,area:0,score:scores[i],sx:0,sy:0,edge:0,r:0,g:0,b:0}));
+  // borde «interior»: lados de la zona que no coinciden con el borde de la foto (ahí un grano sí puede quedar cortado)
+  const inL=ox>0,inT=oy>0,inR=ox+w<img.w,inB=oy+h<img.h;
+  for(let p=0;p<w*h;p++){const px=p%w,py=(p-px)/w,border=(px===0&&inL)||(py===0&&inT)||(px===w-1&&inR)||(py===h-1&&inB);for(let i=0;i<n;i++)if(data[n*p+i]===1){const c=acc[i];c.area++;c.sx+=px;c.sy+=py;if(border)c.edge++;if(pix){c.r+=pix[p*4];c.g+=pix[p*4+1];c.b+=pix[p*4+2];}}}
+  const cands=acc.map(c=>({i:c.i,area:c.area,score:c.score,cut:!!win&&c.edge>0,cx:c.area?(ox+c.sx/c.area)/img.w:null,cy:c.area?(oy+c.sy/c.area)/img.h:null,rgb:[c.r,c.g,c.b]}));
   SAM_LAST={data,w,h,n,win,imgW:img.w,imgH:img.h};
   return cands.sort((a,b)=>a.area-b.area);
 };
 // Máscara candidata i como PNG semitransparente del tamaño de la imagen completa
+// Puntos automáticos para «cristal completo»: alrededor de la máscara i busca zonas del MISMO color medio que
+// el cristal (puntos «incluir», para que SlimSAM tome las partes que le faltaron) y zonas de OTRO color
+// (puntos «excluir», para que no se derrame a la masa fundamental o al grano vecino).
+// Usa SAM_LAST (máscaras de la zona) y SAM_PIX (colores originales de la misma zona).
+const SAM_AUTO_SAME=0.12,SAM_AUTO_OTHER=0.25;
+const samAutoPrompts=(i,img)=>{
+  const L=SAM_LAST,pix=SAM_PIX&&SAM_PIX.data;if(!L||!pix)return null;
+  const w=L.w,h=L.h,N=w*h,ox=L.win?L.win.x0:0,oy=L.win?L.win.y0:0;
+  let a=0,r=0,g=0,b=0;
+  for(let p=0;p<N;p++)if(L.data[L.n*p+i]===1){a++;r+=pix[p*4];g+=pix[p*4+1];b+=pix[p*4+2];}
+  if(a<30)return null;
+  const mc=[r/a,g/a,b/a],R=Math.max(6,Math.round(0.35*Math.sqrt(a/Math.PI)));
+  // distancia (en píxeles, 4-vecinos) desde la máscara hacia afuera, hasta R
+  const dist=new Int16Array(N).fill(-1),q=new Int32Array(N);let qh=0,qt=0;
+  for(let p=0;p<N;p++)if(L.data[L.n*p+i]===1){dist[p]=0;q[qt++]=p;}
+  while(qh<qt){const p=q[qh++],d=dist[p];if(d>=R)continue;const x=p%w;
+    for(const nb of [x>0?p-1:-1,x<w-1?p+1:-1,p-w,p+w])if(nb>=0&&nb<N&&dist[nb]<0){dist[nb]=d+1;q[qt++]=nb;}}
+  const s=2,step=Math.max(3,Math.round(R/3)),pos=[],neg=[];
+  for(let y=s;y<h-s;y+=step)for(let x=s;x<w-s;x+=step){
+    const p=y*w+x,d=dist[p];if(d<2)continue; // sólo el anillo exterior
+    let rr=0,gg=0,bb=0,k=0;
+    for(let yy=-s;yy<=s;yy++)for(let xx=-s;xx<=s;xx++){const pp=(p+yy*w+xx)*4;rr+=pix[pp];gg+=pix[pp+1];bb+=pix[pp+2];k++;}
+    const dc=samColorDiff([rr/k,gg/k,bb/k],mc);
+    if(dc<=SAM_AUTO_SAME&&d>=R*0.4)pos.push({x,y,d,dc});else if(dc>=SAM_AUTO_OTHER&&d<=R*0.6)neg.push({x,y,d,dc});
+  }
+  // repartir: pocos puntos y separados entre sí
+  const spread=(list,max,minSep)=>{const out=[];for(const c of list){if(out.length>=max)break;if(out.every(o=>Math.hypot(o.x-c.x,o.y-c.y)>=minSep))out.push(c);}return out;};
+  pos.sort((u,v)=>u.dc-v.dc);neg.sort((u,v)=>v.dc-u.dc);
+  const toN=c=>({x:(ox+c.x+0.5)/img.w,y:(oy+c.y+0.5)/img.h});
+  return{pos:spread(pos,3,R).map(toN),neg:spread(neg,4,R).map(toN),mc};
+};
 // Máscara candidata i como PNG del tamaño de la imagen completa: relleno suave + contorno amarillo
 // grueso (se ve aunque el grano sea chico o la foto tenga muchos colores).
 const samMaskOn=(L,i,x,y)=>x>=0&&y>=0&&x<L.w&&y<L.h&&L.data[L.n*(y*L.w+x)+i]===1;
@@ -820,7 +866,30 @@ const renderSamZoom=async(i,imgUrl,contrast=1)=>{
   return{url,side,box:b};
 };
 // sel: "auto" (mejor puntaje de SAM) o índice 0..2 en el orden de menor a mayor área
-const samPick=(cands,sel)=>sel==="auto"||cands[sel]==null?cands.reduce((b,c)=>c.score>b.score?c:b):cands[sel];
+// «Cristal completo»: parte de la máscara más chica confiable y la agranda a la siguiente mientras lo que se
+// agrega tenga el mismo color medio (el mismo cristal: igual color de interferencia o de absorción). Se detiene
+// cuando lo agregado es de otro color (un grano vecino o la masa fundamental).
+const SAM_GROW_MAXDIFF=0.15; // diferencia de color tolerada (ver samColorDiff)
+// Diferencia de color que pesa el TONO (cromaticidad) más que el brillo: en nícoles cruzados un cristal
+// oscuro azul y la masa fundamental gris oscura tienen brillo parecido pero tono distinto.
+const samColorDiff=(a,b)=>{
+  const sa=a[0]+a[1]+a[2]+1,sb=b[0]+b[1]+b[2]+1;
+  const chroma=Math.hypot(a[0]/sa-b[0]/sb,a[1]/sa-b[1]/sb,a[2]/sa-b[2]/sb);
+  return 2*chroma+0.5*Math.abs(sa-sb)/765;
+};
+const samPickCrystal=cands=>{
+  const ok=cands.filter(c=>c.area>0);
+  if(!ok.length)return cands[0];
+  if(!ok[0].rgb||ok.every(c=>!c.rgb[0]&&!c.rgb[1]&&!c.rgb[2]))return ok.reduce((b,c)=>c.area>b.area&&c.score>=0.75?c:b,ok[0]);
+  let cur=ok.find(c=>c.score>=0.7)||ok[0];
+  for(const c of ok){
+    if(c.area<=cur.area*1.05||c.score<0.7)continue;
+    const da=c.area-cur.area,mc=cur.rgb.map(v=>v/cur.area),mr=c.rgb.map((v,k)=>(v-cur.rgb[k])/da);
+    if(samColorDiff(mc,mr)<=SAM_GROW_MAXDIFF)cur=c;else break;
+  }
+  return cur;
+};
+const samPick=(cands,sel)=>sel==="cristal"?samPickCrystal(cands):sel==="auto"||cands[sel]==null?cands.reduce((b,c)=>c.score>b.score?c:b):cands[sel];
 const SAM_SCALE_TXT=["Chica","Media","Grande"];
 
 // ── Modo «todos los granos»: grilla de puntos, un grano por punto, sin solapes ──
@@ -1146,7 +1215,7 @@ function CalibPanel({calib,draft,ppl,xpl,onStart,onCancel,onImgClick,onLen,onUni
 // ── Detección de grano — panel (IA, SlimSAM) ───────────────────────────
 function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,onDismiss,onUndoPt,onClearPts,onSelMask,onSetOpt,onSetNeg,onAllStart,onAllStop,onAllClose,onAllAddSizes,onAllCSV,onSetContrast,onSetFill,idSpot,statusMap,onZoneUse,onZoneCreate}){
   if(!ppl&&!xpl)return null;
-  const zoom=sam.zoom??true,winFrac=sam.winFrac||0.3,pts=sam.pts||[],sel=sam.maskSel??"auto",all=sam.all,live=sam.allRun?sam.live:null;
+  const zoom=sam.zoom??true,winFrac=sam.winFrac||0.3,pts=sam.pts||[],sel=sam.maskSel??"cristal",all=sam.all,live=sam.allRun?sam.live:null;
   const zoomCtl=(
     <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11,color:W.textSec}}>
       <label style={{display:"inline-flex",alignItems:"center",gap:4,cursor:"pointer"}} title="Analiza sólo una ventana alrededor del grano: contornos más finos en granos pequeños">
@@ -1191,7 +1260,7 @@ function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,on
             {SAM_DENS.map(([d,t])=><option key={d} value={d}>búsqueda {t} ({d} por lado)</option>)}
           </select>
           <select value={sel} disabled={sam.busy} onChange={e=>onSelMask(e.target.value==="auto"?"auto":+e.target.value)} style={{fontSize:11}} title="Qué máscara usar en cada punto: Auto = la más probable según SlimSAM">
-            <option value="auto">máscara auto</option>{SAM_SCALE_TXT.map((t,k)=><option key={k} value={k}>máscara {t.toLowerCase()}</option>)}
+            <option value="cristal">máscara: cristal completo</option><option value="auto">máscara auto</option>{SAM_SCALE_TXT.map((t,k)=><option key={k} value={k}>máscara {t.toLowerCase()}</option>)}
           </select>
           <label style={{display:"inline-flex",alignItems:"center",gap:4,fontSize:11,color:W.textSec,cursor:"pointer"}} title="Analiza la imagen en zonas que se traslapan: contornos más finos en granos chicos, pero cada zona demora lo mismo que la imagen completa">
             <input type="checkbox" checked={!!sam.allZones} disabled={sam.busy} onChange={e=>onSetOpt({allZones:e.target.checked})}/> por zonas (más lento)
@@ -1239,7 +1308,7 @@ function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,on
           <div title="Grano reconocido" style={{position:"absolute",left:pc((b.x0+b.x1)/2/img.w),top:pc((b.y0+b.y1)/2/img.h),width:`max(30px, ${bw*1.4}%)`,height:`max(30px, ${bh*1.4}%)`,transform:"translate(-50%,-50%)",border:"2px dashed #FFD600",borderRadius:"50%",boxShadow:"0 0 0 1px rgba(0,0,0,0.5)",pointerEvents:"none"}}/>);})()}
         {sam.win&&pts.length>0&&<div title="Zona analizada" style={{position:"absolute",left:pc(sam.win.x0/img.w),top:pc(sam.win.y0/img.h),width:pc(sam.win.w/img.w),height:pc(sam.win.h/img.h),border:"1px dashed rgba(255,255,255,0.85)",boxShadow:"0 0 0 1px rgba(0,0,0,0.35)",boxSizing:"border-box",pointerEvents:"none"}}/>}
         {pts.map((p,i)=>(
-          <div key={i} style={{position:"absolute",left:pc(p.x),top:pc(p.y),width:14,height:14,marginLeft:-7,marginTop:-7,borderRadius:"50%",background:p.l?"#3F7A3A":"#B23A3A",border:"2px solid #fff",boxSizing:"border-box",color:"#fff",fontSize:11,lineHeight:"10px",textAlign:"center",fontWeight:700,pointerEvents:"none"}}>{p.l?"+":"−"}</div>
+          <div key={i} title={p.a?(p.l?"Punto automático: mismo color que el cristal":"Punto automático: otro color (excluido)"):""} style={{position:"absolute",left:pc(p.x),top:pc(p.y),width:p.a?9:14,height:p.a?9:14,marginLeft:p.a?-4.5:-7,marginTop:p.a?-4.5:-7,opacity:p.a?0.85:1,borderRadius:"50%",background:p.l?"#3F7A3A":"#B23A3A",border:"2px solid #fff",boxSizing:"border-box",color:"#fff",fontSize:11,lineHeight:"10px",textAlign:"center",fontWeight:700,pointerEvents:"none"}}>{p.a?"":p.l?"+":"−"}</div>
         ))}
       </div>
       {!all&&!live&&sam.result?.zoom&&(
@@ -1275,6 +1344,7 @@ function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,on
         <div style={{display:"flex",gap:8,alignItems:"center",marginTop:10,flexWrap:"wrap"}}>
           <span style={{fontSize:11,color:W.textSec}}>Tamaño de la máscara:</span>
           <span style={segBox}>
+            {seg(sel==="cristal",()=>onSelMask("cristal"),"Cristal completo","Agranda la máscara mientras lo agregado tenga el mismo color; si el cristal no cabe en la zona, la agranda sola")}
             {seg(sel==="auto",()=>onSelMask("auto"),"Auto","La que SlimSAM considera más probable")}
             {cands.map((c,k)=>seg(sel===k,()=>onSelMask(k),SAM_SCALE_TXT[k]||`#${k+1}`,`${c.area.toLocaleString()} px² · score ${c.score.toFixed(2)}`,!c.area))}
           </span>
@@ -2090,11 +2160,33 @@ function App(){
     const nuevo=!SAM_IMG||SAM_IMG.key!==samWinKey(view,img,win);
     updSam({busy:true,busyMsg:nuevo?(win?"Preparando la zona…":"Preparando imagen…"):"Analizando…",pts,win,error:null,idSpotId:null});
     try{
-      const cands=await runSamDecode(pts,view,img,win);
-      const pick=samPick(cands,sel);
+      let cands=await runSamDecode(pts,view,img,win),pick=samPick(cands,sel);
+      // «cristal completo»: si el cristal toca el borde de la zona analizada, se agranda la zona y se repite
+      for(let k=0;sel==="cristal"&&win&&pick.area&&pick.cut&&k<3;k++){
+        const short=Math.min(img.w,img.h),side=Math.max(win.w,win.h)*1.7;
+        win=side>=short?null:samWindow(pick.cx,pick.cy,img,side/short); // sin zona = foto completa
+        updSam({busyMsg:"El cristal no cabe: agrandando la zona…",win});
+        cands=await runSamDecode(pts,view,img,win);pick=samPick(cands,sel);
+        if(!win)break;
+      }
       if(!pick.area){updSam({busy:false,result:null,error:"SlimSAM no encontró un grano con esos puntos. Prueba otro punto o quita el último."});return;}
+      // «cristal completo» con un solo clic: se agregan puntos automáticos (mismo color = incluir, otro color =
+      // excluir) y se vuelve a decodificar; se acepta sólo si el grano crece y conserva su color
+      if(sel==="cristal"&&pts.length===1){
+        for(let k=0;k<2;k++){
+          const ap=samAutoPrompts(pick.i,img);
+          if(!ap||(!ap.pos.length&&!ap.neg.length))break;
+          updSam({busyMsg:"Completando el cristal…"});
+          const tryPts=[...pts,...ap.pos.map(p=>({...p,l:1,a:1})),...ap.neg.map(p=>({...p,l:0,a:1}))];
+          const c2=await runSamDecode(tryPts,view,img,win),p2=samPick(c2,sel);
+          const m2=p2.area?p2.rgb.map(v=>v/p2.area):null;
+          const same=m2&&samColorDiff(m2,ap.mc)<=SAM_GROW_MAXDIFF;
+          if(p2.area>pick.area*1.08&&same&&!p2.cut){pts=tryPts;cands=c2;pick=p2;if(!ap.pos.length)break;}
+          else{cands=await runSamDecode(pts,view,img,win);pick=samPick(cands,sel);break;} // deja SAM_LAST como antes
+        }
+      }
       const zoom=await renderSamZoom(pick.i,img.url,s.sam.contrast||1).catch(()=>null);
-      updSam({busy:false,result:{x:pick.cx,y:pick.cy,areaPx:pick.area,score:pick.score,cut:pick.cut,maskUrl:renderSamMask(pick.i),zoom,cands}});
+      updSam({busy:false,pts,win,result:{x:pick.cx,y:pick.cy,areaPx:pick.area,score:pick.score,cut:pick.cut,maskUrl:renderSamMask(pick.i),zoom,cands}});
     }catch(e){
       updSam({busy:false,error:"No se pudo analizar ese punto. "+(e?.message||"")});
     }
@@ -2112,9 +2204,9 @@ function App(){
       if(!keep){win=samWindow(x,y,img,st.winFrac||0.3);pts=[];}
     }
     const neg=pts.length>0&&(negClick||st.neg); // el primer punto siempre incluye
-    samDecodeWith([...pts,{x,y,l:neg?0:1}],win,st.maskSel??"auto");
+    samDecodeWith([...pts,{x,y,l:neg?0:1}],win,st.maskSel??"cristal");
   };
-  const samUndoPt=()=>samDecodeWith((s.sam.pts||[]).slice(0,-1),s.sam.win,s.sam.maskSel??"auto");
+  const samUndoPt=()=>samDecodeWith((s.sam.pts||[]).slice(0,-1),s.sam.win,s.sam.maskSel??"cristal");
   const samClearPts=()=>updSam({pts:[],result:null,error:null});
   const samSelMask=async sel=>{
     const r=s.sam.result;
@@ -2167,7 +2259,7 @@ function App(){
     updSam({busy:true,allRun:true,busyMsg:"Buscando granos…",error:null,result:null,pts:[],win:null,all:null,live:null});
     try{
       await loadSamModel();
-      const r=await samAllGrains(view,img,{zones:!!st.allZones,dens:st.dens||20,sel:st.maskSel??"auto",onProgress:m=>updSam({busyMsg:m}),
+      const r=await samAllGrains(view,img,{zones:!!st.allZones,dens:st.dens||20,sel:(st.maskSel??"cristal")==="cristal"?"auto":st.maskSel,onProgress:m=>updSam({busyMsg:m}),
         onPartial:g=>updSam({live:{n:g.length,url:renderAllGrains([]),edgeUrl:renderGrainEdges([])}})});
       if(!r.grains.length){updSam({busy:false,allRun:false,live:null,error:r.canceled?null:"No se encontraron granos con confianza suficiente. Prueba la búsqueda «fina», otro tamaño de máscara o «por zonas»."});return;}
       updSam({busy:false,allRun:false,live:null,all:{grains:r.grains,removed:[],url:renderAllGrains([]),edgeUrl:renderGrainEdges([]),contrast:SAM_CONTRAST,stats:r.stats,canceled:r.canceled,added:false}});

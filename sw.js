@@ -7,7 +7,7 @@
    - Los pesos de los modelos (Hugging Face) NO pasan por aquí: transformers.js los guarda en su
      propia caché estable ("transformers-cache"), que no se borra al cambiar de versión.
 */
-const CACHE = "cortes-v18";
+const CACHE = "cortes-v19";
 const SHELL = [
   "./",
   "./index.html",
