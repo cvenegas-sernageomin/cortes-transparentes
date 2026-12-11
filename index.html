@@ -15,6 +15,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.7.0/dist/tabler-icons.min.css"/>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="ia-local.js"></script>
 <style>
   html,body{margin:0;padding:0;height:100%;background:#F5F0E8}
   #root{height:100%}
@@ -327,9 +328,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 //# sourceMappingURL=babel.min.js.map
 </script>
 <script type="text/babel" data-presets="react">
-const { useState, useRef } = React;
+const { useState, useRef, useEffect, useMemo } = React;
 
-const APP_VERSION="v12";
+const APP_VERSION="v13";
 
 const W = {
   pageBg:"#F5F0E8",sidebarBg:"#EAE3D6",sidebarAct:"#DDD4C2",
@@ -363,7 +364,7 @@ const css=`
 
 const OPT_CHARS=["—","Isótropo","Uniaxial (+)","Uniaxial (−)","Biaxial (+)","Biaxial (−)"];
 const RELIEFS=["—","muy bajo","bajo","moderado","alto","muy alto"];
-const ALT_DEGS=["—","incipiente (<10%)","leve (10–25%)","moderada (25–50%)","intensa (50–75%)","total (>75%)"];
+const ALT_DEGS=["—","incipiente (<10%)","débil (10–25%)","moderada (25–50%)","intensa (50–75%)","muy intensa (>75%)"];
 const TECHNIQUES=["PPL / XPL","Conoscopia","Platina universal","Catodoluminiscencia","SEM-EDX","DRX","Análisis de imagen","Microsonda electrónica"];
 const RAMSAY=["—","Isótropo","I","II","III","IV+"];
 const OBJ_MAGS=["—","2.5×","4×","5×","10×","20×","40×","50×","100× (inmersión)"];
@@ -398,10 +399,10 @@ const MINERALS_TYPICAL={
   "metamórfica":{essential:["Cuarzo","Feldespato potásico","Plagioclasa","Moscovita/Sericita","Biotita","Clorita","Granate","Estaurolita","Cianita","Sillimanita","Andalucita","Cordierita","Hornblenda","Glaucofano","Actinolita","Diópsido","Onfacita","Epidota","Talco","Serpentina","Calcita/Dolomita","Wollastonita","Grafito"],accessory:["Circón","Apatito","Rutilo","Titanita","Turmalina","Ilmenita"]},
 };
 const ALTERATION_TYPES={
-  "volcánica":["Propilitización","Argílica","Argílica avanzada","Silicificación","Cloritización","Zeolitización","Devitrificación","Palagonitización"],
-  "intrusiva":["Sericitización","Cloritización","Epidotización","Saussuritización","Uralitización","Caolinización","Serpentinización","Carbonatización"],
-  "sedimentaria":["Cementación","Disolución","Dolomitización","Silicificación","Piritización","Compactación/estilolitización","Recristalización","Neomorfismo"],
-  "metamórfica":["Cloritización retrógrada","Sericitización","Saussuritización","Uralitización","Serpentinización","Silicificación","Carbonatización"],
+  "volcánica":["Propilítica","Potásica","Fílica (cuarzo-sericita)","Sericitización","Argílica","Argílica avanzada","Silicificación","Sódico-cálcica","Albitización","Turmalinización","Cloritización","Epidotización","Carbonatización","Zeolitización","Iddingsitización","Oxidación","Devitrificación","Palagonitización"],
+  "intrusiva":["Potásica","Fílica (cuarzo-sericita)","Propilítica","Argílica","Argílica avanzada","Sódico-cálcica","Albitización","Calcosilicatada (skarn)","Turmalinización","Sericitización","Cloritización","Epidotización","Saussuritización","Uralitización","Caolinización","Serpentinización","Carbonatización","Silicificación","Zeolitización","Oxidación"],
+  "sedimentaria":["Cementación","Disolución","Dolomitización","Silicificación","Piritización","Compactación/estilolitización","Recristalización","Neomorfismo","Calcosilicatada (skarn)","Oxidación"],
+  "metamórfica":["Cloritización retrógrada","Sericitización","Saussuritización","Uralitización","Serpentinización","Silicificación","Carbonatización","Calcosilicatada (skarn)","Oxidación"],
 };
 const HABIT_TERMS=["Euhedral","Subhedral","Anhedral","Tabular","Prismático","Acicular","Hojoso","Fibroso","Granular"];
 const SED_LITHOLOGIES=["Siliciclástica","Carbonática"];
@@ -501,8 +502,11 @@ const TERM_DEFS={
 };
 
 // ── Prompt de IA: hints específicos por tipo de roca ──────────────────
-const CLAUDE_MODEL="claude-haiku-4-5-20251001";
-const GEMINI_MODEL="gemini-2.5-flash";
+const CLAUDE_MODELS=[["claude-sonnet-5-5","Sonnet 5.5 (mejor visión)"],["claude-haiku-5-5","Haiku 5.5 (más barato)"]];
+// gemini-2.5-flash ya no está disponible para cuentas nuevas; 3.8 Flash suele dar 503 por demanda.
+const GEMINI_MODELS=["gemini-3.5-flash-lite","gemini-3.8-flash","gemini-3.1-flash-lite"];
+// Vocabulario extra para el conteo de puntos y el modelo local (componentes y minerales de alteración)
+const EXTRA_CLASSES=[...IALocal.COMPONENT_CLASSES,...IALocal.ALTERATION_MINERALS];
 const AI_FIELD_HINTS={
   "volcánica":"textura y estructura volcánica, índice de color, % de fenocristales, y clasificación mineralógica/textural (usa nombres como Basalto/Andesita/Dacita/Riolita/Traquita/Fonolita/Basanita según el ensamble mineral observado; NO pidas SiO2 ni una clasificación TAS, no hay datos de geoquímica de roca total en un corte delgado).",
   "intrusiva":"textura y estructura intrusiva, índice de color, % de fenocristales si es porfídica, y una estimación modal normalizada a 100 de Q (cuarzo), A (feldespato alcalino), P (plagioclasa) y F (feldespatoide) para clasificación QAPF (Streckeisen).",
@@ -510,8 +514,18 @@ const AI_FIELD_HINTS={
   "metamórfica":"protolito probable, grado metamórfico (bajo/medio/alto), facies metamórfica (Zeolita/Prehnita-Pumpellyita/Esquistos verdes/Esquistos azules/Anfibolita/Granulita/Eclogita/Corneana/Sanidinita) según los minerales índice observados, y tipo de foliación/estructura (pizarrosidad, esquistosidad, bandeamiento gnéisico, milonítica, etc.).",
 };
 const AI_MINERALS_SCHEMA=`{
- "minerals":[{"name":"","pct":0,"habit":"","sz":"","cleavage":"","cPPL":"","relief":"","nRefr":"","pleo":"","cXPL":"","ramsay":"","ext":"","twins":"","optChar":"","v2":"","altDeg":"","altType":"","altMins":"","obs":""}]
+ "minerals":[{"name":"","kind":"primario|alteracion|opaco","pct":0,"confidence":"alta|media|baja","diagnostic":"","alternatives":[{"name":"","why":""}],"habit":"","sz":"","cleavage":"","cPPL":"","relief":"","nRefr":"","pleo":"","cXPL":"","ramsay":"","ext":"","twins":"","optChar":"","v2":"","altDeg":"","altType":"","altMins":"","obs":""}],
+ "components":[{"name":"","pct":0,"confidence":"alta|media|baja","desc":""}]
 }`;
+const AI_ALTERATION_SCHEMA=`{
+ "tipo":"","intensidad":"","estilo":"","ensamble":"","reemplazos":[{"primario":"","por":"","grado":""}],"venillas":"","notas":"","confidence":"alta|media|baja"
+}`;
+const AI_ZONE_SCHEMA=`{
+ "candidates":[{"name":"","kind":"primario|alteracion|componente","confidence":"alta|media|baja","diagnostic":""}],
+ "notes":""
+}`;
+const ALTERATION_STYLES=["","Pervasiva","Selectiva","En venillas","En halos de venilla","Diseminada","En parches","Rellenando cavidades (amígdalas)","En matriz de brecha"];
+const mkAlt=()=>({tipo:"",intensidad:"—",estilo:"",ensamble:"",reemplazos:"",venillas:"",notas:""});
 const AI_ROCK_SCHEMA=`{
  "rockName":"", "classification":"", "texture":"", "structure":"",
  "colorIndex":"", "phenocrystPct":"",
@@ -539,6 +553,7 @@ const mkS=n=>({
   colorIndex:"",phenocrystPct:"",qapf:{q:"",a:"",p:"",f:""},
   grainSize:"—",sorting:"—",roundness:"—",matrixPct:"",cementType:"",porosityPct:"",qfl:{q:"",f:"",l:""},
   protolith:"",metamorphicGrade:"—",facies:"—",
+  alteration:mkAlt(),
 });
 // Date.now() solo no alcanza: varios minerales/anotaciones creados en el mismo tick
 // (ej. pcApply insertando 3 minerales de una) compartirían id y delMin borraría todos.
@@ -560,6 +575,21 @@ const spotSummaries=s=>s.spots.map(sp=>{
   const img=sp.view==="xpl"?s.xpl:s.ppl;
   return{...sp,mineralName:sp.mineralId?(s.minerals.find(m=>String(m.id)===String(sp.mineralId))?.name||""):"",measure:spotMeasureText(sp,img,s.calib)};
 });
+// Alteración de la roca como líneas de texto (reporte, KMZ, SHP) — null si está vacía.
+const altText=s=>{
+  const a=s.alteration;if(!a)return null;
+  const L=[(a.tipo||(a.intensidad&&a.intensidad!=="—"))&&`Tipo: ${a.tipo||"—"}${a.intensidad&&a.intensidad!=="—"?` · intensidad: ${a.intensidad}`:""}${a.estilo?` · estilo: ${a.estilo}`:""}`,
+    a.ensamble&&`Ensamble: ${a.ensamble}`,a.reemplazos&&`Reemplazos: ${a.reemplazos}`,a.venillas&&`Venillas: ${a.venillas}`,a.notas&&`Notas: ${a.notas}`].filter(Boolean);
+  return L.length?L:null;
+};
+// Mejor candidato de la identificación de una anotación (local y/o API)
+const zoneText=sp=>{
+  const z=sp.zone;if(!z)return"";
+  const parts=[];
+  if(z.local&&z.local[0])parts.push(`${z.local[0].label} (modelo local, ${Math.round(z.local[0].p*100)} %)`);
+  if(z.api&&z.api.candidates&&z.api.candidates[0])parts.push(`${z.api.candidates[0].name} (IA ${z.api.model||""}, confianza ${z.api.candidates[0].confidence||"?"})`);
+  return parts.join("; ");
+};
 // Estadísticos de la distribución de tamaño de grano — null si la lista está vacía.
 const grainSizeSummary=s=>{
   if(!s.grainSizes.length)return null;
@@ -595,6 +625,28 @@ const resizeImage=file=>new Promise((resolve,reject)=>{
   };
   r.readAsDataURL(file);
 });
+
+// Recorte cuadrado (coordenadas relativas) para enviar a la API: lado = side × lado corto de la imagen.
+const cropB64=(url,cx,cy,side,outPx=768)=>new Promise((resolve,reject)=>{
+  const im=new Image();
+  im.onerror=()=>reject(new Error("No se pudo leer la imagen"));
+  im.onload=()=>{
+    const s=Math.max(32,side*Math.min(im.width,im.height));
+    const out=Math.min(outPx,Math.round(Math.max(s,256)));
+    const cv=document.createElement("canvas");cv.width=cv.height=out;
+    const ctx=cv.getContext("2d");ctx.fillStyle="#000";ctx.fillRect(0,0,out,out);
+    ctx.drawImage(im,cx*im.width-s/2,cy*im.height-s/2,s,s,0,0,out,out);
+    resolve(cv.toDataURL("image/jpeg",0.9).split(",")[1]);
+  };
+  im.src=url;
+});
+// Centro y tamaño de recorte de una anotación o de un punto (relativo al lado corto)
+const zoneOf=(pts,img)=>{
+  if(pts.length===1)return{cx:pts[0].x,cy:pts[0].y,side:IALocal.CROP_FRAC};
+  const b=IALocal.bboxOf(pts,0.3);
+  const short=Math.min(img.w,img.h);
+  return{cx:b.cx,cy:b.cy,side:Math.max(IALocal.CROP_FRAC*0.6,Math.max(b.w*img.w,b.h*img.h)/short)};
+};
 
 // Grilla regular de conteo de puntos: filas/columnas elegidas para que las celdas
 // sean lo más cuadradas posible según el aspecto real de la imagen.
@@ -872,7 +924,8 @@ function SamPanel({sam,ppl,xpl,calib,onStart,onImgClick,onSaveSpot,onAddGrain,on
           <span style={{fontSize:12,color:W.textSec}}>
             Área ≈ {sam.result.areaPx.toLocaleString()} px²{calib&&calib.view===sam.view?` (~${(sam.result.areaPx/(calib.pxPerUnit*calib.pxPerUnit)).toFixed(1)} ${calib.unit}²)`:""} · score {sam.result.score.toFixed(2)}
           </span>
-          <button className="wbtn" style={{fontSize:11}} onClick={onSaveSpot}><i className="ti ti-map-pin-plus"/> Guardar como anotación</button>
+          <button className="wbtn" style={{fontSize:11}} onClick={()=>onSaveSpot(false)}><i className="ti ti-map-pin-plus"/> Guardar como anotación</button>
+          <button className="wbtn-ai" style={{fontSize:11,padding:"4px 10px"}} onClick={()=>onSaveSpot(true)}><i className="ti ti-search"/> Identificar este grano</button>
           {calib&&calib.view===sam.view
             ?<button className="wbtn" style={{fontSize:11}} onClick={onAddGrain}><i className="ti ti-chart-histogram"/> Agregar a distribución de tamaño</button>
             :<span style={{fontSize:11,color:W.textTer}}>Calibra la escala en esta vista para sumarlo a la distribución de tamaño.</span>}
@@ -940,7 +993,7 @@ function GrainSizePanel({grains,onRemove,onClear}){
 
 // ── Conteo de puntos (análisis modal) ─────────────────────────────────
 const PC_PRESETS=[100,300,500];
-function PointCountPanel({pc,ppl,xpl,rtype,calib,onStart,onTarget,onView,onOpenEdit,onAssign,onAssignQuick,onCancelEdit,onMove,onApply,onReset,onExportCSV,minerals}){
+function PointCountPanel({pc,ppl,xpl,rtype,calib,onStart,onTarget,onView,onOpenEdit,onAssign,onAssignQuick,onCancelEdit,onMove,onApply,onReset,onExportCSV,minerals,hasClf,localBusy,onPrelabel,onAcceptSug,onNextDoubt,onTeach}){
   if(!pc.active){
     const hasAny=ppl||xpl;
     if(!hasAny)return null;
@@ -981,6 +1034,14 @@ function PointCountPanel({pc,ppl,xpl,rtype,calib,onStart,onTarget,onView,onOpenE
           <button className="wbtn" style={{fontSize:11,color:W.danger}} onClick={onReset}><i className="ti ti-x"/> Reiniciar</button>
         </div>
       </div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",margin:"0 0 10px",padding:"7px 9px",background:W.infoBtnBg,border:`1px solid ${W.infoBtnBd}`,borderRadius:8}}>
+        <span style={{fontSize:11,fontWeight:600,color:W.infoBtn}}><i className="ti ti-cpu" style={{marginRight:4}}/>Modelo local</span>
+        <button className="wbtn" style={{fontSize:11}} onClick={onPrelabel} disabled={!hasClf||!!localBusy} title={hasClf?"Sugiere la clase de cada punto sin asignar":"Primero enseña ejemplos de al menos 2 clases"}><i className="ti ti-wand"/> Pre-etiquetar</button>
+        <button className="wbtn" style={{fontSize:11}} onClick={()=>onAcceptSug(0.8)} disabled={!pc.points.some(p=>!p.mineral&&p.sug)}><i className="ti ti-checks"/> Aceptar sugerencias ≥80 %</button>
+        <button className="wbtn" style={{fontSize:11}} onClick={onNextDoubt} disabled={!pc.points.some(p=>!p.mineral&&p.sug)} title="Lleva el cursor al punto en que el modelo más duda: etiquetarlo enseña más"><i className="ti ti-help-circle"/> Siguiente duda</button>
+        <button className="wbtn" style={{fontSize:11}} onClick={onTeach} disabled={total===0||!!localBusy}><i className="ti ti-school"/> Enseñar al modelo local ({total})</button>
+        {localBusy&&<span style={{fontSize:11,color:W.infoBtn}}>{localBusy}</span>}
+      </div>
       {Object.keys(shortcuts).length>0&&<p style={{margin:"0 0 10px",fontSize:10,color:W.textTer}}>Atajos: {Object.entries(shortcuts).map(([k,v])=>`${k}=${v}`).join(", ")}</p>}
       <div style={{display:"flex",gap:14,flexWrap:"wrap"}}>
         <div style={{position:"relative",flex:"1 1 420px",minWidth:260,lineHeight:0}} tabIndex={0} onKeyDown={e=>{
@@ -991,17 +1052,18 @@ function PointCountPanel({pc,ppl,xpl,rtype,calib,onStart,onTarget,onView,onOpenE
         }}>
           <img src={img.url} alt="" style={{width:"100%",display:"block",borderRadius:8}}/>
           {pc.points.map((p,i)=>(
-            <div key={p.id} onClick={()=>onOpenEdit(i)} title={p.mineral||"sin asignar"}
+            <div key={p.id} onClick={()=>onOpenEdit(i)} title={p.mineral||(p.sug?`sugerido: ${p.sug.label} (${Math.round(p.sug.p*100)} %)`:"sin asignar")}
               style={{position:"absolute",left:`${p.x*100}%`,top:`${p.y*100}%`,width:9,height:9,marginLeft:-4.5,marginTop:-4.5,borderRadius:"50%",cursor:"pointer",
                 background:p.mineral?W.accentMid:"rgba(255,255,255,0.55)",
-                border:i===pc.cursor?`2px solid ${W.danger}`:`1px solid ${p.mineral?W.accentDk:W.textSec}`,
+                border:i===pc.cursor?`2px solid ${W.danger}`:p.mineral?`1px solid ${W.accentDk}`:p.sug?`2px ${p.sug.p>=0.8?"solid":"dashed"} ${W.infoBtn}`:`1px solid ${W.textSec}`,
                 boxSizing:"border-box",zIndex:i===pc.cursor?2:1}}/>
           ))}
           {editPt&&(
             <div style={{position:"absolute",left:`${editPt.x*100}%`,top:`${editPt.y*100}%`,transform:"translate(-50%,10px)",zIndex:3,background:W.cardBg,border:`1px solid ${W.accentBt}`,borderRadius:8,padding:8,boxShadow:"0 2px 10px rgba(0,0,0,0.18)",width:190}}>
-              <input autoFocus className="wi" list={`ts-min-${RTSLUG[rtype]}`} defaultValue={editPt.mineral} placeholder="mineral…"
+              <input autoFocus key={pc.editIdx} className="wi" list={`ts-min-${RTSLUG[rtype]}`} defaultValue={editPt.mineral||editPt.sug?.label||""} placeholder="mineral…" onFocus={e=>e.target.select()}
                 onKeyDown={e=>{if(e.key==="Enter"){onAssign(pc.editIdx,e.target.value);}else if(e.key==="Escape"){onCancelEdit();}}}
                 onBlur={onCancelEdit}/>
+              {!editPt.mineral&&editPt.sug&&<p style={{margin:"5px 0 0",fontSize:10,color:W.infoBtn}}>Modelo local: {editPt.sug.top.map(t=>`${t.label} ${Math.round(t.p*100)} %`).join(" · ")}</p>}
               <p style={{margin:"5px 0 0",fontSize:10,color:W.textTer}}>Enter para guardar y saltar al siguiente · Esc/clic afuera cancela</p>
             </div>
           )}
@@ -1037,7 +1099,7 @@ const spotMeasureText=(sp,img,calib)=>{
   const real=calib&&calib.view===sp.view?px/(calib.pxPerUnit*calib.pxPerUnit):null;
   return`área ${Math.round(px)} px²${real!=null?` (~${real.toFixed(1)} ${calib.unit}²)`:""}`;
 };
-function SpotsPanel({spots,spotsView,spotMode,spotDraft,spotEditId,ppl,xpl,minerals,calib,onSetMode,onSetView,onImgClick,onFinishDraft,onCancelDraft,onOpenEdit,onUpdSpot,onDeleteSpot,onCloseEdit,onAddPhoto,onRemovePhoto}){
+function SpotsPanel({spots,spotsView,spotMode,spotDraft,spotEditId,ppl,xpl,minerals,calib,onSetMode,onSetView,onImgClick,onFinishDraft,onCancelDraft,onOpenEdit,onUpdSpot,onDeleteSpot,onCloseEdit,onAddPhoto,onRemovePhoto,hasClf,classStatusMap,onIdentify,onZoneUse,onZoneCreate}){
   if(!ppl&&!xpl)return null;
   const view=spotsView||(xpl?"xpl":"ppl");
   const img=view==="xpl"?xpl:ppl;
@@ -1096,6 +1158,11 @@ function SpotsPanel({spots,spotsView,spotMode,spotDraft,spotEditId,ppl,xpl,miner
                 <option value="">— sin mineral vinculado —</option>
                 {minerals.map(m=><option key={m.id} value={m.id}>{m.name||"(sin nombre)"}</option>)}
               </select>
+              <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                <button className="wbtn" style={{fontSize:11}} disabled={!hasClf||!!editSpot.zone?.busy} onClick={()=>onIdentify(editSpot.id,"local")} title={hasClf?"":"El modelo local aún no está entrenado"}><i className="ti ti-cpu"/> Identificar (local)</button>
+                <button className="wbtn-ai" style={{fontSize:11,padding:"4px 10px"}} disabled={!!editSpot.zone?.busy} onClick={()=>onIdentify(editSpot.id,"api")}><i className="ti ti-brain"/> Identificar (API)</button>
+              </div>
+              <ZoneResults res={editSpot.zone} status={classStatusMap} onUse={n=>onZoneUse(editSpot.id,n)} onCreate={n=>onZoneCreate(editSpot.id,n)}/>
               <div>
                 <p style={{margin:"0 0 6px",fontSize:11,fontWeight:500,color:W.textSec}}>Fotos de detalle</p>
                 <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:8}}>
@@ -1241,7 +1308,201 @@ function MetamorphicFields({s,upd}){
   );
 }
 
-const TABS=[["imgs","Imágenes","ti-camera"],["meta","Metadatos","ti-info-circle"],["min","Minerales","ti-diamond"],["desc","Descripción","ti-file-text"],["ai","IA","ti-brain"],["rep","Reporte","ti-file-report"],["exp","Exportar","ti-download"]];
+// ── Alteración de la roca (pestaña Descripción) ───────────────────────
+function AlterationCard({alt,rtype,onUpd,onEstimate,canEstimate}){
+  const a=alt||mkAlt();
+  const slug=RTSLUG[rtype]||"volcanica";
+  const u=(k,v)=>onUpd({...a,[k]:v});
+  return(
+    <div style={{background:W.altBg,border:`1px solid ${W.altBd}`,borderRadius:10,padding:16,display:"flex",flexDirection:"column",gap:12}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+        <p style={{margin:0,fontSize:11,fontWeight:600,color:W.altHd,textTransform:"uppercase",letterSpacing:"0.06em"}}><i className="ti ti-flask" style={{marginRight:5}}/>Alteración de la roca</p>
+        <button className="wbtn" style={{fontSize:11}} onClick={onEstimate} disabled={!canEstimate} title={canEstimate?"":"Cuenta puntos (o pre-etiquétalos con el modelo local) que incluyan minerales de alteración"}><i className="ti ti-calculator"/> Estimar desde conteo de puntos</button>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
+        <Fld label="Tipo" val={a.tipo} onChange={v=>u("tipo",v)} list={`ts-alt-${slug}`} ph="propilítica, fílica…" help={`alt-${slug}`}/>
+        <Sel label="Intensidad" val={a.intensidad||"—"} onChange={v=>u("intensidad",v)} opts={ALT_DEGS}/>
+        <Sel label="Estilo" val={a.estilo||""} onChange={v=>u("estilo",v)} opts={ALTERATION_STYLES}/>
+      </div>
+      <datalist id={`ts-alt-${slug}`}>{(ALTERATION_TYPES[rtype]||[]).map(o=><option key={o} value={o}/>)}</datalist>
+      <Fld label="Ensamble de alteración" val={a.ensamble} onChange={v=>u("ensamble",v)} ph="sericita + cuarzo + pirita…"/>
+      <Fld label="Reemplazos" val={a.reemplazos} onChange={v=>u("reemplazos",v)} ph="plagioclasa → sericita (moderado); biotita → clorita…"/>
+      <Fld label="Venillas" val={a.venillas} onChange={v=>u("venillas",v)} ph="cuarzo-pirita 0,5 mm con halo sericítico…"/>
+      <Fld label="Notas" val={a.notas} onChange={v=>u("notas",v)} ph="paragénesis, sobreimposición…"/>
+    </div>
+  );
+}
+
+const CONF_COL={alta:"#3F7A3A",media:"#A07840",baja:"#B84040"};
+const ConfBadge=({c})=>c?<span style={{fontSize:10,fontWeight:600,color:"#fff",background:CONF_COL[c]||W.textTer,borderRadius:4,padding:"1px 5px",marginLeft:6,whiteSpace:"nowrap"}}>{c}</span>:null;
+const pctTxt=p=>`${Math.round(p*100)} %`;
+const STATUS_TXT={local:["Modelo local","#3F7A3A"],ambos:["Local + API","#A07840"],api:["API","#4A6B8A"]};
+
+// Candidatos para una zona (modelo local y/o API)
+function ZoneResults({res,status,onUse,onCreate}){
+  if(!res)return null;
+  const loc=res.local||[],api=res.api?.candidates||[];
+  const disagree=loc[0]&&api[0]&&IALocal.norm(loc[0].label)!==IALocal.norm(api[0].name);
+  const Row=({name,sub,badge,src})=>(
+    <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12,padding:"3px 0",flexWrap:"wrap"}}>
+      <span style={{fontWeight:500}}>{name}</span>{badge}
+      <span style={{fontSize:10,color:W.textTer}}>{src}</span>
+      <span style={{flex:1}}/>
+      <button className="wbtn" style={{fontSize:10,padding:"2px 7px"}} onClick={()=>onUse(name)}>Etiquetar</button>
+      <button className="wbtn" style={{fontSize:10,padding:"2px 7px"}} onClick={()=>onCreate(name)}>+ Mineral</button>
+      {sub&&<div style={{width:"100%",fontSize:11,color:W.textSec,lineHeight:1.5}}>{sub}</div>}
+    </div>
+  );
+  return(
+    <div style={{background:W.infoBtnBg,border:`1px solid ${W.infoBtnBd}`,borderRadius:8,padding:"8px 10px"}}>
+      {res.busy&&<p style={{margin:0,fontSize:11,color:W.infoBtn}}>{res.busy}</p>}
+      {res.error&&<p style={{margin:0,fontSize:11,color:W.danger}}>{res.error}</p>}
+      {loc.map((c,i)=><Row key={"l"+i} name={c.label} src={`local${status&&status[c.label]?" · "+STATUS_TXT[status[c.label].estado][0]:""}`} badge={<ConfBadge c={c.p>=0.8?"alta":c.p>=0.5?"media":"baja"}/>} sub={i===0?`probabilidad ${pctTxt(c.p)}`:null}/>)}
+      {loc.length>0&&loc[0].p<0.5&&<p style={{margin:"2px 0",fontSize:11,color:W.danger}}>El modelo local duda: confirma al microscopio y etiqueta este punto para enseñarle.</p>}
+      {api.map((c,i)=><Row key={"a"+i} name={c.name} src={`API · ${res.api.model||""}`} badge={<ConfBadge c={c.confidence}/>} sub={c.diagnostic}/>)}
+      {res.api?.notes&&<p style={{margin:"4px 0 0",fontSize:11,color:W.textSec}}>{res.api.notes}</p>}
+      {disagree&&<p style={{margin:"4px 0 0",fontSize:11,color:W.danger}}>⚠ El modelo local y la API no coinciden.</p>}
+    </div>
+  );
+}
+
+// Mini gráfico de la curva de aprendizaje: puntos medidos y ajuste e∞ + a·n^(−b)
+function CurveSpark({pts,fit,nOpt,n}){
+  if(!pts||!pts.length)return<span style={{fontSize:10,color:W.textTer}}>—</span>;
+  const Wd=150,Ht=44,maxN=Math.max(n||0,nOpt||0,...pts.map(p=>p.n))*1.1;
+  const X=v=>4+Math.log(v)/Math.log(maxN)*(Wd-8),Y=e=>4+(1-Math.min(1,Math.max(0,e)))*(Ht-8);
+  const curve=fit?[...Array(30)].map((_,i)=>{const v=Math.exp(Math.log(1.5)+i/29*(Math.log(maxN)-Math.log(1.5)));return`${X(v)},${Y(IALocal.predictErr(fit,v))}`;}).join(" "):"";
+  return(
+    <svg width={Wd} height={Ht} style={{background:"#fff",border:`1px solid ${W.borderSub}`,borderRadius:4}}>
+      {fit&&<polyline points={curve} fill="none" stroke={W.accentMid} strokeWidth={1.2}/>}
+      {fit&&<line x1={4} x2={Wd-4} y1={Y(fit.eInf)} y2={Y(fit.eInf)} stroke={W.textTer} strokeDasharray="2,2" strokeWidth={0.8}/>}
+      {nOpt&&<line x1={X(nOpt)} x2={X(nOpt)} y1={2} y2={Ht-2} stroke="#3F7A3A" strokeWidth={0.8}/>}
+      {n>0&&<line x1={X(n)} x2={X(n)} y1={2} y2={Ht-2} stroke={W.danger} strokeWidth={0.8}/>}
+      {pts.map((p,i)=><circle key={i} cx={X(p.n)} cy={Y(p.err)} r={2} fill={W.accentDk}/>)}
+    </svg>
+  );
+}
+
+// ── Revisión de la respuesta de la IA en la nube, mineral por mineral ──
+function AiReview({p,sel,onSel,onApply,onApplyAlt}){
+  const S=sel||{m:(p.minerals||[]).map(()=>true),c:(p.components||[]).map(()=>true)};
+  const toggle=(k,i)=>{const arr=[...(S[k]||[])];arr[i]=arr[i]===false;onSel({...S,[k]:arr});};
+  const all=v=>onSel({m:(p.minerals||[]).map(()=>v),c:(p.components||[]).map(()=>v)});
+  const alt=p.alteration;
+  const Row=({k,i,name,pct,conf,kind,diag,alts})=>(
+    <tr style={{borderTop:`1px solid ${W.borderSub}`,opacity:S[k]?.[i]===false?0.45:1}}>
+      <td style={{padding:"5px 4px",verticalAlign:"top"}}><input type="checkbox" checked={S[k]?.[i]!==false} onChange={()=>toggle(k,i)} style={{accentColor:W.accentMid}}/></td>
+      <td style={{padding:"5px 4px",verticalAlign:"top"}}><b>{name||"?"}</b><ConfBadge c={conf}/>{kind&&kind!=="primario"&&<span style={{fontSize:10,color:W.altHd,marginLeft:5}}>{kind}</span>}</td>
+      <td style={{padding:"5px 4px",verticalAlign:"top",textAlign:"right",whiteSpace:"nowrap"}}>{pct!==undefined&&pct!==""?`${pct} %`:""}</td>
+      <td style={{padding:"5px 4px",verticalAlign:"top",fontSize:11,color:W.textSec,lineHeight:1.5}}>{diag}{alts&&alts.length>0&&<div style={{color:W.textTer}}>¿o? {alts.map(a=>`${a.name}${a.why?` (${a.why})`:""}`).join("; ")}</div>}</td>
+    </tr>
+  );
+  const sum=[...(p.minerals||[]),...(p.components||[])].reduce((a,x)=>a+(parseFloat(x.pct)||0),0);
+  return(
+    <div style={{background:W.cardBg,border:`1px solid ${W.border}`,borderRadius:10,padding:"12px 14px",marginBottom:12}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:6}}>
+        <span style={{fontSize:11,color:W.textTer}}>Modelo: {(p.models||[]).join(", ")||"—"}{p.fixedContext?" · usó tu conteo de puntos como dato fijo":""} · Σ {Math.round(sum)} %</span>
+        <span style={{display:"flex",gap:6}}>
+          <button className="wbtn" style={{fontSize:10,padding:"2px 8px"}} onClick={()=>all(true)}>Marcar todo</button>
+          <button className="wbtn" style={{fontSize:10,padding:"2px 8px"}} onClick={()=>all(false)}>Desmarcar</button>
+        </span>
+      </div>
+      {p.truncated&&<p style={{margin:"0 0 6px",fontSize:11,color:W.danger}}>⚠ La respuesta llegó cortada: puede faltar alguna fase. Prueba «Regenerar».</p>}
+      <table style={{borderCollapse:"collapse",width:"100%",fontSize:12}}>
+        <tbody>
+          {(p.minerals||[]).map((m,i)=><Row key={"m"+i} k="m" i={i} name={m.name} pct={m.pct} conf={m.confidence} kind={m.kind} diag={m.diagnostic} alts={Array.isArray(m.alternatives)?m.alternatives.filter(a=>a&&a.name):[]}/>)}
+          {(p.components||[]).length>0&&<tr><td colSpan={4} style={{padding:"8px 4px 2px",fontSize:10,fontWeight:600,color:W.textTer,textTransform:"uppercase"}}>Otros componentes</td></tr>}
+          {(p.components||[]).map((c,i)=><Row key={"c"+i} k="c" i={i} name={c.name} pct={c.pct} conf={c.confidence} diag={c.desc}/>)}
+        </tbody>
+      </table>
+      <div style={{display:"flex",gap:8,marginTop:10,flexWrap:"wrap"}}>
+        <button className="wbtn" onClick={()=>onApply(false)} style={{fontSize:11}}><i className="ti ti-forms"/> Aplicar lo marcado (completa vacíos)</button>
+        <button className="wbtn" onClick={()=>onApply(true)} style={{fontSize:11,color:W.danger}}><i className="ti ti-replace"/> Reemplazar con lo marcado</button>
+      </div>
+      {alt&&(alt.tipo||alt.ensamble)&&(
+        <div style={{marginTop:12,background:W.altBg,border:`1px solid ${W.altBd}`,borderRadius:8,padding:"9px 11px",fontSize:12,lineHeight:1.6}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+            <b style={{color:W.altHd}}>Alteración: {alt.tipo||"—"}{alt.intensidad?`, ${alt.intensidad}`:""}{alt.estilo?`, ${alt.estilo}`:""}<ConfBadge c={alt.confidence}/></b>
+            <button className="wbtn" style={{fontSize:11}} onClick={onApplyAlt}><i className="ti ti-forms"/> Aplicar alteración</button>
+          </div>
+          {alt.ensamble&&<div>Ensamble: {alt.ensamble}</div>}
+          {Array.isArray(alt.reemplazos)&&alt.reemplazos.filter(r=>r&&r.primario).length>0&&<div>Reemplazos: {alt.reemplazos.filter(r=>r&&r.primario).map(r=>`${r.primario} → ${r.por}${r.grado?` (${r.grado})`:""}`).join("; ")}</div>}
+          {alt.venillas&&<div>Venillas: {alt.venillas}</div>}
+          {alt.notas&&<div style={{color:W.textSec}}>{alt.notas}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Pestaña «Modelo local» ────────────────────────────────────────────
+function LocalModelPanel({ls,onRetrain,onEvaluate,onExport,onImport,onDeleteClass,onClear}){
+  const imp=useRef();
+  const classes=Object.entries(ls.byClass||{}).sort((a,b)=>b[1].n-a[1].n);
+  const st=ls.stats?.perClass||{};
+  return(
+    <div style={{maxWidth:820,display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{background:W.cardBg,border:`1px solid ${W.border}`,borderRadius:10,padding:16,fontSize:12,color:W.textSec,lineHeight:1.65}}>
+        <p style={{margin:"0 0 6px",fontSize:11,fontWeight:600,color:W.accentDk,textTransform:"uppercase",letterSpacing:"0.06em"}}><i className="ti ti-cpu" style={{marginRight:5}}/>Modelo local (en este navegador, sin internet ni clave)</p>
+        Aprende de tus propios cortes: cada punto que cuentas y luego <b>enseñas</b> desde el conteo de puntos queda como ejemplo.
+        Un modelo base (DINOv2) convierte cada recorte PPL+XPL en un vector y aquí se entrena un clasificador sobre esos vectores.
+        La exactitud se mide <b>dejando fuera un corte completo</b>, y la curva de aprendizaje estima cuántos ejemplos bastan para cada clase
+        (línea verde: n óptimo; roja: los que tienes; punteada: error mínimo alcanzable).
+        <div style={{marginTop:8}}>
+          {ls.base?<span>Modelo base preentrenado: <b>{ls.base.meta?.clases?.length||0} clases</b>{ls.base.meta?.fuentes?.length?` (${ls.base.meta.fuentes.map(f=>f.nombre).join(", ")})`:""}.</span>
+            :<span>Sin modelo base preentrenado: el modelo aprende sólo de tus ejemplos.</span>}
+        </div>
+      </div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <button className="wbtn-ai" onClick={onRetrain} disabled={!!ls.busy}><i className="ti ti-refresh"/> Reentrenar</button>
+        <button className="wbtn" onClick={onEvaluate} disabled={!!ls.busy||!ls.nEx}><i className="ti ti-chart-line"/> Evaluar y calcular curvas</button>
+        <button className="wbtn" onClick={onExport} disabled={!!ls.busy||!ls.nEx}><i className="ti ti-download"/> Respaldar biblioteca</button>
+        <button className="wbtn" onClick={()=>imp.current?.click()} disabled={!!ls.busy}><i className="ti ti-upload"/> Importar biblioteca</button>
+        <input ref={imp} type="file" accept=".zip" style={{display:"none"}} onChange={e=>{if(e.target.files[0])onImport(e.target.files[0]);e.target.value="";}}/>
+        <span style={{flex:1}}/>
+        <button className="wbtn" style={{color:W.danger}} onClick={onClear} disabled={!!ls.busy||!ls.nEx}><i className="ti ti-trash"/> Vaciar</button>
+      </div>
+      {(ls.busy||ls.msg)&&<p style={{margin:0,fontSize:12,color:ls.error?W.danger:W.textSec}}>{ls.busy||ls.msg}{ls.progress!=null&&ls.busy?` ${Math.round(ls.progress*100)} %`:""}</p>}
+      <div style={{background:W.cardBg,border:`1px solid ${W.border}`,borderRadius:10,padding:14,overflowX:"auto"}}>
+        <p style={{margin:"0 0 8px",fontSize:12,color:W.textSec}}>
+          <b>{ls.nEx||0}</b> ejemplos tuyos en {classes.length} clases{ls.clf?` · clasificador entrenado con ${ls.clf.n} ejemplos`:" · sin entrenar"}{ls.stats?.acc!=null?` · exactitud global ${pctTxt(ls.stats.acc)} (${ls.stats.nFolds} cortes)`:""}
+        </p>
+        {classes.length===0?<p style={{fontSize:12,color:W.textTer}}>Aún no hay ejemplos. Ve a Imágenes → Conteo de puntos, cuenta algunos puntos y presiona «Enseñar al modelo local».</p>:
+        <table style={{borderCollapse:"collapse",width:"100%",fontSize:12}}>
+          <thead><tr style={{color:W.textTer,fontSize:10,textTransform:"uppercase",textAlign:"left"}}>
+            <th style={{padding:"4px 6px"}}>Clase</th><th>Ejemplos</th><th>Cortes</th><th>Exactitud</th><th>n óptimo</th><th>Curva</th><th>Estado</th><th></th></tr></thead>
+          <tbody>
+            {classes.map(([label,c])=>{
+              const s=st[label]||{},cur=ls.stats?.curves?.[label];
+              const status=IALocal.classStatus({n:c.n,nGroups:c.nGroups,acc:s.acc??null,nOpt:cur?.nOpt??null});
+              return(
+                <tr key={label} style={{borderTop:`1px solid ${W.borderSub}`}}>
+                  <td style={{padding:"5px 6px"}}><b>{label}</b><span style={{fontSize:10,color:W.textTer,marginLeft:5}}>{IALocal.classKind(label)}</span></td>
+                  <td>{c.n}</td><td>{c.nGroups}</td>
+                  <td>{s.acc!=null?pctTxt(s.acc):"—"}</td>
+                  <td>{cur?.nOpt??"—"}{cur?.fit?<span style={{fontSize:10,color:W.textTer}}> · piso {pctTxt(cur.fit.eInf)}</span>:null}</td>
+                  <td><CurveSpark pts={cur?.pts} fit={cur?.fit} nOpt={cur?.nOpt} n={c.n}/></td>
+                  <td><span style={{fontSize:11,fontWeight:600,color:STATUS_TXT[status.estado][1]}}>{STATUS_TXT[status.estado][0]}</span><div style={{fontSize:10,color:W.textTer}}>{status.msg}</div></td>
+                  <td><button className="wbtn" style={{fontSize:10,padding:"2px 6px",color:W.danger}} title="Borrar los ejemplos de esta clase" onClick={()=>onDeleteClass(label)}><i className="ti ti-trash"/></button></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>}
+      </div>
+      {ls.stats?.confusion&&Object.keys(ls.stats.confusion).length>1&&(
+        <div style={{background:W.cardBg,border:`1px solid ${W.border}`,borderRadius:10,padding:14,overflowX:"auto"}}>
+          <p style={{margin:"0 0 8px",fontSize:11,fontWeight:600,color:W.accentDk,textTransform:"uppercase",letterSpacing:"0.06em"}}>Confusiones más frecuentes</p>
+          {Object.entries(ls.stats.confusion).flatMap(([t,row])=>Object.entries(row).filter(([p])=>p!==t).map(([p,n])=>({t,p,n,tot:Object.values(row).reduce((a,b)=>a+b,0)}))).sort((a,b)=>b.n-a.n).slice(0,8).map((c,i)=>(
+            <p key={i} style={{margin:"2px 0",fontSize:12}}><b>{c.t}</b> clasificado como <b>{c.p}</b>: {c.n} de {c.tot}</p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const TABS=[["imgs","Imágenes","ti-camera"],["meta","Metadatos","ti-info-circle"],["min","Minerales","ti-diamond"],["desc","Descripción","ti-file-text"],["ai","IA","ti-brain"],["local","Modelo local","ti-cpu"],["rep","Reporte","ti-file-report"],["exp","Exportar","ti-download"]];
 
 // ── App ──────────────────────────────────────────────────────────────
 function App(){
@@ -1257,6 +1518,27 @@ function App(){
   const saveGeminiKey=v=>{setGeminiKey(v);try{localStorage.setItem("gemini_key",v);}catch(e){}};
   const [aiProvider,setAiProviderState]=useState(()=>{try{return localStorage.getItem("ai_provider")||"anthropic";}catch(e){return "anthropic";}});
   const setAiProvider=v=>{setAiProviderState(v);try{localStorage.setItem("ai_provider",v);}catch(e){}};
+  const [claudeModel,setClaudeModelState]=useState(()=>{try{const v=localStorage.getItem("claude_model");return CLAUDE_MODELS.some(m=>m[0]===v)?v:CLAUDE_MODELS[0][0];}catch(e){return CLAUDE_MODELS[0][0];}});
+  const setClaudeModel=v=>{setClaudeModelState(v);try{localStorage.setItem("claude_model",v);}catch(e){}};
+
+  // ── Modelo local: el clasificador y el modelo base viven en refs (no son serializables por React) ──
+  const clfRef=useRef(null),baseRef=useRef(null);
+  const [ls,setLs]=useState({nEx:0,byClass:{},clf:null,stats:null,base:null,busy:null,msg:"",progress:null,error:false});
+  const updLS=p=>setLs(prev=>({...prev,...p}));
+  const summarizeEx=ex=>{const by={};ex.forEach(e=>{const c=(by[e.label]??={n:0,g:new Set()});c.n++;c.g.add(e.group);});return Object.fromEntries(Object.entries(by).map(([k,v])=>[k,{n:v.n,nGroups:v.g.size}]));};
+  const classStatusMap=useMemo(()=>{
+    const out={};
+    for(const[label,c]of Object.entries(ls.byClass||{}))out[label]=IALocal.classStatus({n:c.n,nGroups:c.nGroups,acc:ls.stats?.perClass?.[label]?.acc??null,nOpt:ls.stats?.curves?.[label]?.nOpt??null});
+    return out;
+  },[ls.byClass,ls.stats]);
+  useEffect(()=>{(async()=>{
+    try{
+      const[ex,clf,stats,base]=await Promise.all([IALocal.getExamples(),IALocal.loadClassifier(),IALocal.getMeta("estadisticas"),IALocal.loadBaseModel()]);
+      clfRef.current=clf;baseRef.current=base;
+      updLS({nEx:ex.length,byClass:summarizeEx(ex),clf:clf?{n:clf.n,classes:clf.classes}:null,stats,base:base?{meta:base.meta}:null});
+      if(!clf&&base&&base.examples.length)retrainLocal();
+    }catch(e){updLS({msg:"No se pudo abrir la biblioteca local: "+e.message,error:true});}
+  })();},[]);
   const [helpKey,setHelpKey]=useState(null);
   const [undoStack,setUndoStack]=useState([]);
 
@@ -1438,12 +1720,22 @@ function App(){
       updSam({busy:false,error:"No se pudo analizar ese punto. "+(e?.message||"")});
     }
   };
-  const samSaveSpot=()=>{
+  const samSaveSpot=(identify)=>{
     const r=s.sam.result;
     if(!r)return;
     const areaTxt=`Área detectada por IA (SlimSAM): ~${r.areaPx.toLocaleString()} px²`+((s.calib&&s.calib.view===s.sam.view)?` (~${(r.areaPx/(s.calib.pxPerUnit*s.calib.pxPerUnit)).toFixed(1)} ${s.calib.unit}²)`:"");
-    const sp={id:newId(),view:s.sam.view,geom:"point",pts:[{x:r.x,y:r.y}],label:"",type:"",note:areaTxt,mineralId:"",photos:[]};
-    upd({spots:[...s.spots,sp],spotEditId:sp.id,sam:{...s.sam,result:null}});
+    const img=s.sam.view==="xpl"?s.xpl:s.ppl;
+    // recorte ~1,6 veces el diámetro equivalente del grano detectado
+    const cropSide=Math.min(0.5,Math.max(0.05,2*Math.sqrt(r.areaPx/Math.PI)*1.6/Math.min(img.w,img.h)));
+    const sp={id:newId(),view:s.sam.view,geom:"point",pts:[{x:r.x,y:r.y}],cropSide,label:"",type:"",note:areaTxt,mineralId:"",photos:[]};
+    const spots=[...s.spots,sp];
+    upd({spots,spotEditId:sp.id,spotsView:sp.view,sam:{...s.sam,result:null}});
+    if(identify){
+      const sx={...s,spots};
+      if(clfRef.current)identifyZone(sp.id,"local",sx);
+      if(activeKey())identifyZone(sp.id,"api",sx);
+      else if(!clfRef.current)alert("Para identificar: entrena el modelo local o pega una API key en la pestaña IA.");
+    }
   };
   const samDismiss=()=>upd({sam:{view:null,armed:false,busy:false,busyMsg:"",error:null,result:null}});
   const samAddGrain=()=>{
@@ -1458,94 +1750,311 @@ function App(){
 
   const withCoords=samples.filter(x=>parseUTM(x.meta));
 
+  // ── IA en la nube ────────────────────────────────────────────────────
+  const parseJSON=txt=>{try{const jm=txt.match(/\{[\s\S]*\}/);return JSON.parse(jm?jm[0]:txt);}catch(e){return null;}};
+  const activeKey=()=>aiProvider==="gemini"?geminiKey:apiKey;
+  const requireKey=()=>{
+    if(activeKey())return true;
+    alert(aiProvider==="gemini"?"Para usar la IA en la nube, pega tu API key de Gemini en la pestaña IA.":"Para usar la IA en la nube, pega tu API key de Anthropic en la pestaña IA.");
+    setTab("ai");return false;
+  };
+  const img64=(b64,mime="image/jpeg")=>({type:"image",source:{type:"base64",media_type:mime,data:b64}});
+
   const callClaude=async(promptMsgs,maxTokens)=>{
-    const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:CLAUDE_MODEL,max_tokens:maxTokens,messages:[{role:"user",content:promptMsgs}]})});
-    const data=await res.json();
-    if(data.error){throw new Error(data.error.message||JSON.stringify(data.error));}
+    let res;
+    try{res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:claudeModel,max_tokens:maxTokens,messages:[{role:"user",content:promptMsgs}]})});}
+    catch(e){throw new Error("Sin conexión con la API de Anthropic ("+e.message+").");}
+    const data=await res.json().catch(()=>null);
+    if(!data)throw new Error(`Respuesta no válida de Anthropic (HTTP ${res.status}).`);
+    if(data.error)throw new Error(data.error.message||JSON.stringify(data.error));
     const txt=data.content?.find(b=>b.type==="text")?.text||"";
-    let parsed=null;
-    try{const jm=txt.match(/\{[\s\S]*\}/);parsed=JSON.parse(jm?jm[0]:txt);}catch(e){parsed=null;}
-    return {txt,parsed};
+    return{txt,parsed:parseJSON(txt),model:claudeModel,truncated:data.stop_reason==="max_tokens"};
   };
 
+  // Gemini: cadena de modelos con un reintento si todos están saturados (503/429/504)
   const callGemini=async(promptMsgs,maxTokens)=>{
     const parts=promptMsgs.map(b=>b.type==="text"?{text:b.text}:{inline_data:{mime_type:b.source.media_type,data:b.source.data}});
-    const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":geminiKey},body:JSON.stringify({contents:[{parts}],generationConfig:{responseMimeType:"application/json",maxOutputTokens:maxTokens}})});
-    const data=await res.json();
-    if(data.error){throw new Error(data.error.message||JSON.stringify(data.error));}
-    const txt=data.candidates?.[0]?.content?.parts?.find(p=>p.text)?.text||"";
-    let parsed=null;
-    try{const jm=txt.match(/\{[\s\S]*\}/);parsed=JSON.parse(jm?jm[0]:txt);}catch(e){parsed=null;}
-    return {txt,parsed};
+    let lastErr=null;
+    for(let round=0;round<2;round++){
+      let retryable=false;
+      for(const m of GEMINI_MODELS){
+        let res,data;
+        try{
+          res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":geminiKey},
+            body:JSON.stringify({contents:[{parts}],generationConfig:{responseMimeType:"application/json",maxOutputTokens:maxTokens,thinkingConfig:{thinkingLevel:"minimal"}}}),
+            signal:AbortSignal.timeout?AbortSignal.timeout(45000):undefined});
+          data=await res.json().catch(()=>({}));
+        }catch(e){lastErr=new Error(`${m}: ${e.name==="TimeoutError"?"tiempo de espera agotado":e.message}`);retryable=true;continue;}
+        if(res.ok&&!data.error){
+          const cand=data.candidates?.[0];
+          const txt=cand?.content?.parts?.filter(p=>p.text&&!p.thought).map(p=>p.text).join("")||"";
+          return{txt,parsed:parseJSON(txt),model:m,truncated:cand?.finishReason==="MAX_TOKENS"};
+        }
+        lastErr=new Error(`${m}: ${data.error?.message||"HTTP "+res.status}`);
+        if(res.status===401||res.status===403)throw lastErr; // clave inválida: otro modelo no ayuda
+        if([429,500,503,504].includes(res.status))retryable=true;
+        // 404 (modelo no disponible para esta cuenta) o 400: probar el siguiente
+      }
+      if(!retryable)break;
+      await new Promise(r=>setTimeout(r,2500));
+    }
+    throw lastErr||new Error("Gemini no respondió.");
   };
-
   const callModel=(promptMsgs,maxTokens)=>aiProvider==="gemini"?callGemini(promptMsgs,maxTokens):callClaude(promptMsgs,maxTokens);
 
+  // ── Modelo local: biblioteca, entrenamiento y evaluación ──────────────
+  const groupOf=x=>(x.meta.sid||x.name||"corte").trim();
+  const imgSig=x=>[x.ppl,x.xpl].map(i=>i?`${i.w}x${i.h}:${i.url.length}`:"-").join("|");
+  const imgUrls=x=>({ppl:x.ppl?.url||null,xpl:x.xpl?.url||null});
+  const labelNorm=t=>{const v=String(t||"").trim();return v?v.charAt(0).toUpperCase()+v.slice(1):v;};
+  const ensureEmb=async()=>{updLS({busy:"Cargando el modelo base (~25 MB la primera vez)…",progress:null,error:false});await IALocal.loadEmbedder(SAM_CDN);};
+
+  const retrainLocal=async()=>{
+    updLS({busy:"Entrenando…",progress:null,msg:"",error:false});
+    await new Promise(r=>setTimeout(r,30));
+    try{
+      const ex=await IALocal.getExamples();
+      const clf=IALocal.fit(ex.concat(baseRef.current?.examples||[]));
+      clfRef.current=clf;
+      if(clf)await IALocal.saveClassifier(clf);
+      updLS({busy:null,clf:clf?{n:clf.n,classes:clf.classes}:null,nEx:ex.length,byClass:summarizeEx(ex),msg:clf?`Clasificador entrenado: ${clf.classes.length} clases, ${clf.n} ejemplos.`:"Se necesitan ejemplos de al menos 2 clases para entrenar."});
+    }catch(e){updLS({busy:null,msg:"Error al entrenar: "+e.message,error:true});}
+  };
+  const evaluateLocal=async()=>{
+    updLS({busy:"Validando (dejando fuera cada corte)…",progress:0,msg:"",error:false});
+    try{
+      const ex=await IALocal.getExamples(),extra=baseRef.current?.examples||[];
+      const cv=await IALocal.crossValidate(ex,extra,{onProgress:p=>updLS({progress:p})});
+      if(!cv){updLS({busy:null,progress:null,msg:"Para evaluar hacen falta ejemplos de al menos 2 cortes distintos (el corte se identifica por el «ID de muestra» en Metadatos)."});return;}
+      updLS({busy:"Calculando curvas de aprendizaje…",progress:0});
+      const lc=await IALocal.learningCurve(ex,extra,{onProgress:p=>updLS({progress:p})});
+      const curves={};
+      for(const[c,pts]of Object.entries(lc||{})){const fit=IALocal.fitPowerLaw(pts);curves[c]={pts,fit,nOpt:IALocal.nOptimo(fit)};}
+      const stats={...cv,curves,at:Date.now()};
+      await IALocal.putMeta("estadisticas",stats);
+      updLS({busy:null,progress:null,stats,msg:`Evaluado dejando fuera ${cv.nFolds} cortes, uno a la vez${cv.unseen?` (${cv.unseen} ejemplos de clases que sólo aparecen en un corte no se pudieron evaluar)`:""}.`});
+    }catch(e){updLS({busy:null,progress:null,msg:"Error al evaluar: "+e.message,error:true});}
+  };
+  const teachFromCount=async()=>{
+    const sx=s,pts=sx.pointCount.points.filter(p=>p.mineral);
+    if(!pts.length)return;
+    try{
+      await ensureEmb();
+      updLS({busy:"Calculando vectores de los puntos…",progress:0});
+      const emb=await IALocal.embedPoints(imgUrls(sx),pts.map(p=>({x:p.x,y:p.y})),pr=>updLS({progress:pr}));
+      const g=groupOf(sx),sig=imgSig(sx);
+      const list=pts.map((p,i)=>({id:`${g}|${sig}|${sx.pointCount.cols}x${sx.pointCount.rows}|${p.id}`,emb:emb[i].emb,cropPPL:emb[i].cropPPL,cropXPL:emb[i].cropXPL,
+        label:labelNorm(p.mineral),group:g,rtype:sx.meta.rtype,mag:sx.meta.objMag,source:"conteo",at:Date.now()}));
+      await IALocal.putExamples(list);
+      await retrainLocal();
+      updLS({msg:`${list.length} puntos del corte «${g}» guardados en la biblioteca y modelo reentrenado.`});
+    }catch(e){updLS({busy:null,progress:null,msg:"No se pudo enseñar al modelo: "+e.message,error:true});}
+  };
+  const prelabel=async()=>{
+    const clf=clfRef.current,sx=s,sid=aid;
+    if(!clf)return;
+    const todo=sx.pointCount.points.map((p,i)=>({p,i})).filter(o=>!o.p.mineral);
+    if(!todo.length)return;
+    try{
+      await ensureEmb();
+      updLS({busy:"Pre-etiquetando puntos…",progress:0});
+      const emb=await IALocal.embedPoints(imgUrls(sx),todo.map(o=>({x:o.p.x,y:o.p.y})),pr=>updLS({progress:pr}));
+      const sugs=new Map(todo.map((o,k)=>{const top=IALocal.classify(clf,emb[k].emb,3);return[o.i,{label:top[0].label,p:top[0].p,top,margin:IALocal.margin(top)}];}));
+      setSamples(prev=>prev.map(x=>x.id!==sid?x:{...x,pointCount:{...x.pointCount,points:x.pointCount.points.map((p,i)=>sugs.has(i)&&!p.mineral?{...p,sug:sugs.get(i)}:p)}}));
+      const sure=[...sugs.values()].filter(v=>v.p>=0.8).length;
+      updLS({busy:null,progress:null,msg:`${todo.length} puntos pre-etiquetados (${sure} con ≥80 % de probabilidad). Confírmalos o corrígelos y luego enséñalos al modelo.`});
+    }catch(e){updLS({busy:null,progress:null,msg:"No se pudo pre-etiquetar: "+e.message,error:true});}
+  };
+  const acceptSug=th=>setSamples(prev=>prev.map(x=>x.id!==aid?x:{...x,pointCount:{...x.pointCount,points:x.pointCount.points.map(p=>!p.mineral&&p.sug&&p.sug.p>=th?{...p,mineral:p.sug.label}:p)}}));
+  const nextDoubt=()=>{
+    let best=-1,bm=Infinity;
+    s.pointCount.points.forEach((p,i)=>{if(!p.mineral&&p.sug&&p.sug.margin<bm){bm=p.sug.margin;best=i;}});
+    if(best>=0)updPC({cursor:best,editIdx:best});
+  };
+  const exportLib=async()=>{
+    try{updLS({busy:"Preparando respaldo…"});const blob=await IALocal.exportLibrary();const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`biblioteca_cortes_${new Date().toISOString().slice(0,10)}.zip`;a.click();updLS({busy:null,msg:"Respaldo descargado."});}
+    catch(e){updLS({busy:null,msg:"No se pudo respaldar: "+e.message,error:true});}
+  };
+  const importLib=async file=>{
+    try{updLS({busy:"Importando…"});const n=await IALocal.importLibrary(file);updLS({busy:null});await retrainLocal();updLS({msg:`${n} ejemplos importados y modelo reentrenado.`});}
+    catch(e){updLS({busy:null,msg:"No se pudo importar: "+e.message,error:true});}
+  };
+  const deleteClass=async label=>{
+    if(!confirm(`¿Borrar todos los ejemplos de «${label}» de la biblioteca local? No se puede deshacer (salvo que tengas un respaldo).`))return;
+    const ex=await IALocal.getExamples();
+    await IALocal.deleteExamples(ex.filter(e=>e.label===label).map(e=>e.id));
+    await retrainLocal();
+  };
+  const clearLib=async()=>{
+    if(!confirm("¿Vaciar toda la biblioteca del modelo local? Se borran todos tus ejemplos de este navegador y no se puede deshacer (salvo que tengas un respaldo)."))return;
+    await IALocal.clearExamples();await IALocal.putMeta("estadisticas",null);
+    updLS({stats:null});await retrainLocal();
+  };
+
+  // ── Identificar una zona (anotación o grano detectado) ────────────────
+  const setZone=(sid,spId,zone)=>setSamples(prev=>prev.map(x=>x.id!==sid?x:{...x,spots:x.spots.map(sp=>sp.id===spId?{...sp,zone:{...(sp.zone||{}),...zone}}:sp)}));
+  const identifyZone=async(spId,mode,sxArg)=>{
+    const sx=sxArg||s,sid=sx.id,sp=sx.spots.find(x=>x.id===spId);
+    if(!sp)return;
+    const img=sp.view==="xpl"?sx.xpl:sx.ppl;
+    const z=zoneOf(sp.pts,img);if(sp.cropSide)z.side=sp.cropSide;
+    if(mode==="local"){
+      const clf=clfRef.current;if(!clf)return;
+      setZone(sid,spId,{busy:"Modelo local analizando…",error:null});
+      try{
+        await IALocal.loadEmbedder(SAM_CDN);
+        const[e]=await IALocal.embedPoints(imgUrls(sx),[{x:z.cx,y:z.cy,frac:z.side}]);
+        setZone(sid,spId,{busy:null,local:IALocal.classify(clf,e.emb,3)});
+      }catch(err){setZone(sid,spId,{busy:null,error:"Modelo local: "+err.message});}
+      return;
+    }
+    if(!requireKey())return;
+    setZone(sid,spId,{busy:"Consultando la API…",error:null});
+    try{
+      const msgs=[];
+      if(sx.ppl){msgs.push({type:"text",text:"Zona ampliada en nícoles paralelos (PPL):"});msgs.push(img64(await cropB64(sx.ppl.url,z.cx,z.cy,z.side)));}
+      if(sx.xpl){msgs.push({type:"text",text:"La misma zona en nícoles cruzados (XPL):"});msgs.push(img64(await cropB64(sx.xpl.url,z.cx,z.cy,z.side)));}
+      const ctxImg=sx.xpl||sx.ppl;
+      msgs.push({type:"text",text:`Campo completo de contexto (${sx.xpl?"XPL":"PPL"}); la zona ampliada está centrada en x=${(z.cx*100).toFixed(0)} %, y=${(z.cy*100).toFixed(0)} % del ancho y alto:`});
+      msgs.push(img64(ctxImg.b64,ctxImg.mime));
+      const rtype=sx.meta.rtype||"volcánica";
+      const typical=MINERALS_TYPICAL[rtype]||{essential:[],accessory:[]};
+      const short=Math.min(img.w,img.h);
+      const sizeTxt=sx.calib&&sx.calib.view===sp.view?` La ampliación abarca ~${(z.side*short/sx.calib.pxPerUnit).toFixed(0)} ${sx.calib.unit} de lado.`:"";
+      const linked=sp.mineralId?sx.minerals.find(m=>String(m.id)===String(sp.mineralId))?.name:"";
+      msgs.push({type:"text",text:`Eres un petrógrafo experto. Corte transparente de roca ${rtype}.${sizeTxt}
+Identifica el mineral o componente que ocupa el CENTRO de las ampliaciones. Puede ser un mineral primario (${[...typical.essential,...typical.accessory].join(", ")}), un mineral de alteración (${IALocal.ALTERATION_MINERALS.join(", ")}) o un componente (${IALocal.COMPONENT_CLASSES.join(", ")}).${sp.label?` El usuario lo anotó como «${sp.label}».`:""}${linked?` Está vinculado al mineral «${linked}».`:""}
+Entrega hasta 3 candidatos ordenados del más al menos probable, cada uno con su confianza y los rasgos diagnósticos que REALMENTE se ven en estas imágenes (relieve, color, clivaje, hábito, color de interferencia, maclas). No afirmes extinción, pleocroísmo, carácter óptico ni 2V: con fotos fijas no se pueden observar.
+Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional, sin bloques \`\`\`), con esta forma:
+${AI_ZONE_SCHEMA}`});
+      const{parsed,txt,model}=await callModel(msgs,1200);
+      if(!parsed||!Array.isArray(parsed.candidates))throw new Error("respuesta sin candidatos: "+txt.slice(0,160));
+      setZone(sid,spId,{busy:null,api:{...parsed,model}});
+    }catch(err){setZone(sid,spId,{busy:null,error:"API: "+err.message});}
+  };
+  const zoneUse=(spId,name)=>{
+    const kind=IALocal.classKind(name);
+    const m=s.minerals.find(x=>IALocal.norm(x.name)===IALocal.norm(name));
+    updSpot(spId,{label:name,type:kind==="componente"?"Textura":"Mineral",...(m?{mineralId:String(m.id)}:{})});
+  };
+  const zoneCreate=(spId,name)=>{
+    let m=s.minerals.find(x=>IALocal.norm(x.name)===IALocal.norm(name));
+    const sp=s.spots.find(x=>x.id===spId);
+    const diag=sp?.zone?.api?.candidates?.find(c=>IALocal.norm(c.name)===IALocal.norm(name))?.diagnostic||"";
+    let minerals=s.minerals;
+    if(!m){m={...mkMin(),name,obs:diag?`IA: ${diag}`:""};minerals=[...minerals,m];}
+    upd({minerals,spots:s.spots.map(x=>x.id===spId?{...x,label:x.label||name,type:x.type||(IALocal.classKind(name)==="componente"?"Textura":"Mineral"),mineralId:String(m.id)}:x)});
+  };
+
+  // ── Alteración: estimación determinista desde el conteo de puntos ─────
+  const countTally=sx=>{
+    const pts=sx.pointCount.points;
+    const counted=pts.filter(p=>p.mineral);
+    const src=counted.length?counted.map(p=>p.mineral):pts.filter(p=>p.sug&&p.sug.p>=0.5).map(p=>p.sug.label);
+    const t={};src.forEach(k=>{const n=labelNorm(k);t[n]=(t[n]||0)+1;});
+    return{tally:t,fromModel:!counted.length,n:src.length};
+  };
+  const estimateAltFromCount=()=>{
+    const{tally,fromModel,n}=countTally(s);
+    if(!n)return;
+    const r=IALocal.estimateAlteration(tally,s.meta.rtype,ALTERATION_TYPES[s.meta.rtype]);
+    if(!r.tipo&&!r.altPct){alert("El conteo no incluye minerales de alteración válidos para este tipo de roca (en sedimentarias y metamórficas, p. ej., la calcita o la clorita pueden ser primarias).");return;}
+    const a=s.alteration||mkAlt();
+    upd({alteration:{...a,tipo:r.tipo||a.tipo,intensidad:r.intensidad||a.intensidad,ensamble:r.ensamble.join(", "),
+      notas:(a.notas?a.notas+"\n":"")+`Estimado desde ${n} puntos${fromModel?" pre-etiquetados por el modelo local (sin confirmar)":" contados"}: ${r.altPct.toFixed(1)} % de minerales de alteración.`}});
+  };
+
+  // ── Descripción completa con IA en la nube (minerales → alteración → roca) ──
   const callAI=async()=>{
     if(!s.ppl&&!s.xpl){alert("Sube al menos una imagen.");return;}
-    const activeKey=aiProvider==="gemini"?geminiKey:apiKey;
-    if(!activeKey){alert(aiProvider==="gemini"?"Para usar la descripción con IA, pega tu API key de Gemini en la pestaña IA.":"Para usar la descripción con IA, pega tu API key de Anthropic en la pestaña IA.");setTab("ai");return;}
+    if(!requireKey())return;
     setBusy(true);
     try{
       const rtype=s.meta.rtype||"volcánica";
       const imgMsgs=[];
-      if(s.ppl){imgMsgs.push({type:"text",text:"Nícoles paralelos (PPL):"});imgMsgs.push({type:"image",source:{type:"base64",media_type:s.ppl.mime,data:s.ppl.b64}});}
-      if(s.xpl){imgMsgs.push({type:"text",text:"Nícoles cruzados (XPL):"});imgMsgs.push({type:"image",source:{type:"base64",media_type:s.xpl.mime,data:s.xpl.b64}});}
+      if(s.ppl){imgMsgs.push({type:"text",text:"Nícoles paralelos (PPL):"});imgMsgs.push(img64(s.ppl.b64,s.ppl.mime));}
+      if(s.xpl){imgMsgs.push({type:"text",text:"Nícoles cruzados (XPL):"});imgMsgs.push(img64(s.xpl.b64,s.xpl.mime));}
       const techList=s.techniques.join(", ")||"PPL/XPL";
       const scaleInfo=s.meta.objMag&&s.meta.objMag!=="—"?`Objetivo: ${s.meta.objMag}${s.meta.scaleBar?`, escala visible: ${s.meta.scaleBar} ${s.meta.scaleUnit}`:""}`:s.meta.scaleBar?`Escala visible: ${s.meta.scaleBar} ${s.meta.scaleUnit}`:"";
       const typical=MINERALS_TYPICAL[rtype]||{essential:[],accessory:[]};
-      const refCtx=`Referencia para roca ${rtype} (guía de lo plausible, no te limites estrictamente a esto si observas algo distinto): minerales esenciales típicos: ${typical.essential.join(", ")||"—"}; accesorios típicos: ${typical.accessory.join(", ")||"—"}; texturas típicas: ${(TEXTURES[rtype]||[]).join(", ")}; estructuras típicas: ${(STRUCTURES[rtype]||[]).join(", ")}; alteraciones típicas: ${(ALTERATION_TYPES[rtype]||[]).join(", ")}.`;
+      const refCtx=`Referencia para roca ${rtype} (guía de lo plausible, no te limites estrictamente a esto si observas algo distinto): minerales esenciales típicos: ${typical.essential.join(", ")||"—"}; accesorios típicos: ${typical.accessory.join(", ")||"—"}; minerales de alteración posibles: ${IALocal.ALTERATION_MINERALS.join(", ")}; texturas típicas: ${(TEXTURES[rtype]||[]).join(", ")}; estructuras típicas: ${(STRUCTURES[rtype]||[]).join(", ")}; alteraciones típicas: ${(ALTERATION_TYPES[rtype]||[]).join(", ")}.`;
+      // Relevo: lo que el usuario ya contó (o el modelo local en clases confiables) se entrega como dato fijo
+      const{tally,fromModel,n}=countTally(s);
+      let fixed="";
+      if(n){
+        const entries=Object.entries(tally).filter(([k])=>!fromModel||classStatusMap[k]?.estado==="local");
+        if(entries.length)fixed=`\nMINERALOGÍA YA DETERMINADA ${fromModel?"por un modelo local entrenado con cortes del usuario (clases con buena exactitud medida)":`por conteo de ${n} puntos hecho por el petrógrafo`}: ${entries.sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${k} ${(v/n*100).toFixed(1)} %`).join(", ")}. Respeta estas fases y proporciones; si observas otra fase, agrégala y explícalo en "obs".`;
+      }
+      const noInvent=`Con una sola foto PPL y una XPL NO se pueden observar extinción, pleocroísmo, carácter óptico ni 2V: deja "" en esos campos salvo que la técnica aplicada lo permita (${techList}). No inventes rasgos que no se vean.`;
 
-      // PASO 1: identificar fases minerales (aislado, sin pedirle a la IA que además clasifique la roca)
+      // PASO 1: fases minerales y demás componentes
       const step1Msgs=[...imgMsgs,{type:"text",text:`Eres un petrógrafo experto. Analiza el corte transparente de roca ${rtype} con técnicas: ${techList}.${scaleInfo?` Escala microscópica: ${scaleInfo}.`:""}
-${refCtx}
+${refCtx}${fixed}
 
-Identifica CADA fase mineral visible en las imágenes (esenciales y accesorias). Para cada una estima: % modal (área aproximada; deben sumar ~100% entre todas), hábito, tamaño (mm), clivaje, color PPL, relief, índice de refracción, pleocroísmo, color interferencia XPL, orden de birrefringencia Ramsay, extinción, maclado, carácter óptico, 2V si aplica, y su alteración (grado, tipo, minerales de alteración, pseudomorfos si hay).
+1. Identifica CADA fase mineral visible (esenciales, accesorias, opacas y minerales de alteración). Para cada una indica "kind" (primario, alteracion u opaco), % modal, confianza (alta/media/baja), "diagnostic" (los rasgos observados que justifican la identificación), hasta 2 "alternatives" con el motivo por el que podrían ser, y sus propiedades (hábito, tamaño en mm, clivaje, color PPL, relieve, color de interferencia XPL, orden Ramsay, maclas) y su alteración.
+2. Identifica los demás COMPONENTES que no son cristales individuales: vidrio volcánico, masa fundamental, matriz, cemento, vesículas, amígdalas (y su relleno), poros, venillas (relleno y espesor), fragmentos líticos, bioclastos.
+Los % de minerales + componentes deben sumar ~100. ${noInvent}
 
 Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional antes ni después, sin bloques \`\`\`), con exactamente esta forma:
 ${AI_MINERALS_SCHEMA}`}];
-      const {txt:txt1,parsed:parsed1}=await callModel(step1Msgs,1800);
-      const minerals=Array.isArray(parsed1?.minerals)?parsed1.minerals:[];
+      const r1=await callModel(step1Msgs,4000);
+      const minerals=Array.isArray(r1.parsed?.minerals)?r1.parsed.minerals:[];
+      const components=Array.isArray(r1.parsed?.components)?r1.parsed.components:[];
+      const mineralsSummary=minerals.length?minerals.map(m=>`${m.name||"?"} (${m.pct||"?"} %${m.kind==="alteracion"?", alteración":""})`).join(", "):"(no se pudo determinar en el paso anterior; estímalo tú directamente de las imágenes)";
+      const compSummary=components.length?" Componentes: "+components.map(c=>`${c.name} (${c.pct} %)`).join(", ")+".":"";
 
-      // PASO 2: evaluación de la roca completa, usando los minerales del paso 1 como contexto ya fijado
-      const mineralsSummary=minerals.length?minerals.map(m=>`${m.name||"?"} (${m.pct||"?"}%)`).join(", "):"(no se pudo determinar automáticamente en el paso anterior; estímalo tú directamente de las imágenes)";
+      // PASO 2: alteración de la roca
+      const step2Msgs=[...imgMsgs,{type:"text",text:`Eres un petrógrafo experto en alteración hidrotermal y meteórica, evaluando el mismo corte de roca ${rtype}. Fases ya identificadas: ${mineralsSummary}.${compSummary}
+Evalúa la ALTERACIÓN de la roca en conjunto: tipo (${(ALTERATION_TYPES[rtype]||[]).join(", ")} u otro), intensidad (${ALT_DEGS.filter(x=>x!=="—").join(", ")}), estilo (${ALTERATION_STYLES.filter(Boolean).join(", ")}), ensamble de minerales de alteración, qué mineral primario está reemplazado por cuál y en qué grado, y venillas (relleno, espesor, halos). Si la roca no está alterada, dilo con "tipo":"" e "intensidad":"incipiente (<10%)". ${noInvent}
+Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional, sin bloques \`\`\`), con esta forma:
+${AI_ALTERATION_SCHEMA}`}];
+      const r2=await callModel(step2Msgs,1500);
+      const alteration=r2.parsed||null;
+
+      // PASO 3: la roca completa
       const hint=AI_FIELD_HINTS[rtype]||AI_FIELD_HINTS["volcánica"];
-      const step2Msgs=[...imgMsgs,{type:"text",text:`Eres un petrógrafo experto evaluando el mismo corte transparente de roca ${rtype}. Ya identificaste esta mineralogía: ${mineralsSummary}.
+      const step3Msgs=[...imgMsgs,{type:"text",text:`Eres un petrógrafo experto evaluando el mismo corte transparente de roca ${rtype}. Ya identificaste esta mineralogía: ${mineralsSummary}.${compSummary}${alteration?.tipo?` Alteración: ${alteration.tipo}, ${alteration.intensidad||""}.`:""}
 ${refCtx}
 
 Con base en esa mineralogía y en las imágenes, evalúa la roca en conjunto:
 1. Textura y estructura.
 2. Específico de esta roca ${rtype}: ${hint}
-3. DESCRIPCIÓN integrada (4–6 oraciones, registro académico), coherente con los minerales ya identificados.
+3. DESCRIPCIÓN integrada (4–6 oraciones, registro académico), coherente con los minerales y la alteración ya identificados.
 
 Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional antes ni después, sin bloques \`\`\`), con exactamente esta forma (deja vacíos "" o 0 los campos que no apliquen a este tipo de roca, no cambies la forma del JSON):
 ${AI_ROCK_SCHEMA}`}];
-      const {txt:txt2,parsed:parsed2}=await callModel(step2Msgs,1500);
+      const r3=await callModel(step3Msgs,1500);
+      const models=[...new Set([r1.model,r2.model,r3.model].filter(Boolean))];
+      const truncated=[r1,r2,r3].some(r=>r.truncated);
 
-      if(!parsed2&&!minerals.length){
-        upd({ai:[txt1,txt2].filter(Boolean).join("\n\n")||"(sin respuesta)",aiParsed:null});
+      if(!r3.parsed&&!minerals.length){
+        upd({ai:[r1.txt,r2.txt,r3.txt].filter(Boolean).join("\n\n")||"(sin respuesta)",aiParsed:null});
       }else{
-        const rock=parsed2||{};
-        // Delega el cálculo de la clasificación formal a las funciones deterministas ya existentes,
-        // en vez de confiar en el nombre que la IA proponga por su cuenta.
-        if(rtype==="intrusiva"&&rock.qapf){
-          const calc=classifyQAPF(rock.qapf.q,rock.qapf.a,rock.qapf.p,rock.qapf.f);
-          if(calc)rock.classification=calc;
-        }
-        if(rtype==="sedimentaria"&&s.meta.sedLithology!=="Carbonática"&&rock.qfl){
-          const calc=classifyFolkQFL(rock.qfl.q,rock.qfl.f,rock.qfl.l,rock.matrixPct);
-          if(calc)rock.classification=calc;
-        }
-        upd({ai:rock.description||txt2||txt1||"(sin respuesta)",aiParsed:{...rock,minerals}});
+        const rock=r3.parsed||{};
+        // La clasificación formal la calculan las funciones deterministas, no la IA.
+        if(rtype==="intrusiva"&&rock.qapf){const calc=classifyQAPF(rock.qapf.q,rock.qapf.a,rock.qapf.p,rock.qapf.f);if(calc)rock.classification=calc;}
+        if(rtype==="sedimentaria"&&s.meta.sedLithology!=="Carbonática"&&rock.qfl){const calc=classifyFolkQFL(rock.qfl.q,rock.qfl.f,rock.qfl.l,rock.matrixPct);if(calc)rock.classification=calc;}
+        upd({ai:rock.description||r3.txt||r1.txt||"(sin respuesta)",aiParsed:{...rock,minerals,components,alteration,models,truncated,fixedContext:fixed?true:false},aiSel:{m:minerals.map(()=>true),c:components.map(()=>true)}});
       }
       setTab("ai");
     }catch(e){alert("Error: "+e.message);}
     finally{setBusy(false);}
   };
 
+  const MIN_KEYS=["name","pct","habit","sz","cleavage","cPPL","relief","nRefr","pleo","cXPL","ramsay","ext","twins","optChar","v2","altDeg","altType","altMins","obs"];
+  const aiToMineral=pm=>{
+    const m={...mkMin()};
+    MIN_KEYS.forEach(k=>{if(pm[k]!==undefined&&pm[k]!==null&&pm[k]!=="")m[k]=String(pm[k]);});
+    if(!RELIEFS.includes(m.relief))m.relief=RELIEFS.find(r=>r!=="—"&&IALocal.norm(m.relief).includes(IALocal.norm(r)))||m.relief;
+    if(!OPT_CHARS.includes(m.optChar))m.optChar="—";
+    if(!ALT_DEGS.includes(m.altDeg))m.altDeg=ALT_DEGS.find(d=>d!=="—"&&IALocal.norm(d).startsWith(IALocal.norm(m.altDeg).split(" ")[0]||"#"))||"—";
+    const extra=[pm.diagnostic&&`IA (${pm.confidence||"?"}): ${pm.diagnostic}`,Array.isArray(pm.alternatives)&&pm.alternatives.filter(a=>a&&a.name).length?`alternativas: ${pm.alternatives.filter(a=>a&&a.name).map(a=>a.name).join(", ")}`:""].filter(Boolean).join(" · ");
+    if(extra)m.obs=m.obs?`${m.obs} · ${extra}`:extra;
+    return m;
+  };
   const applyAI=(overwrite)=>{
     const p=s.aiParsed; if(!p)return;
-    if(overwrite)pushUndo("Reemplazar con sugerencias de IA");
+    pushUndo(overwrite?"Reemplazar con sugerencias de IA":"Aplicar sugerencias de IA");
     const isEmpty=v=>v===undefined||v===null||v===""||v==="—";
     const keep=(cur,val)=>overwrite?(isEmpty(val)?cur:val):(isEmpty(cur)&&!isEmpty(val)?val:cur);
     const patch={
@@ -1558,10 +2067,31 @@ ${AI_ROCK_SCHEMA}`}];
       qfl:overwrite&&p.qfl?p.qfl:s.qfl,
       protolith:keep(s.protolith,p.protolith),metamorphicGrade:keep(s.metamorphicGrade,p.metamorphicGrade),facies:keep(s.facies,p.facies),
     };
-    if(Array.isArray(p.minerals)&&p.minerals.length&&(overwrite||s.minerals.length===0)){
-      patch.minerals=p.minerals.map(pm=>({...mkMin(),...pm,id:newId()}));
+    const sel=s.aiSel||{m:[],c:[]};
+    const chosen=[
+      ...(p.minerals||[]).filter((_,i)=>sel.m[i]!==false).map(aiToMineral),
+      ...(p.components||[]).filter((_,i)=>sel.c[i]!==false).map(c=>aiToMineral({name:c.name,pct:c.pct,obs:c.desc,confidence:c.confidence})),
+    ].filter(m=>m.name);
+    if(chosen.length){
+      if(overwrite)patch.minerals=chosen;
+      else{
+        const list=[...s.minerals];
+        chosen.forEach(cm=>{
+          const i=list.findIndex(m=>IALocal.norm(m.name)===IALocal.norm(cm.name));
+          if(i<0)list.push(cm);
+          else{const cur=list[i],merged={...cur};MIN_KEYS.forEach(k=>{if(isEmpty(cur[k])&&!isEmpty(cm[k]))merged[k]=cm[k];});list[i]=merged;}
+        });
+        patch.minerals=list;
+      }
     }
     upd(patch);
+  };
+  const applyAltAI=()=>{
+    const a=s.aiParsed?.alteration;if(!a)return;
+    pushUndo("Aplicar alteración sugerida por IA");
+    const reem=Array.isArray(a.reemplazos)?a.reemplazos.filter(r=>r&&r.primario).map(r=>`${r.primario} → ${r.por}${r.grado?` (${r.grado})`:""}`).join("; "):String(a.reemplazos||"");
+    const intens=ALT_DEGS.includes(a.intensidad)?a.intensidad:(ALT_DEGS.find(d=>d!=="—"&&IALocal.norm(d).startsWith(IALocal.norm(a.intensidad||"").split(" ")[0]||"#"))||"—");
+    upd({alteration:{tipo:a.tipo||"",intensidad:intens,estilo:ALTERATION_STYLES.includes(a.estilo)?a.estilo:"",ensamble:a.ensamble||"",reemplazos:reem,venillas:a.venillas||"",notas:[a.estilo&&!ALTERATION_STYLES.includes(a.estilo)?`estilo: ${a.estilo}`:"",a.notas||""].filter(Boolean).join(" · ")}});
   };
 
   const doExport=async(type)=>{
@@ -1580,10 +2110,10 @@ ${AI_ROCK_SCHEMA}`}];
           const sps=spotSummaries(sx);
           const spotsHtml=sps.length?`<h4>Anotaciones</h4>${sps.map((sp,si)=>{
             const photos=sp.photos.map((ph2,pi)=>`<img src="files/${sx.id}_sp${si}_${pi}.jpg" width="160" style="margin:2px"/>`).join("");
-            return `<p><b>${sp.label||"(sin etiqueta)"}</b>${sp.type?` [${sp.type}]`:""} — ${sp.view==="xpl"?"XPL":"PPL"} (${geomLabel(sp.geom)})${sp.measure?`<br/>${sp.measure}`:""}${sp.mineralName?`<br/>Mineral: ${sp.mineralName}`:""}${sp.note?`<br/>Nota: ${sp.note}`:""}${photos?`<br/>${photos}`:""}</p>`;
+            return `<p><b>${sp.label||"(sin etiqueta)"}</b>${sp.type?` [${sp.type}]`:""} — ${sp.view==="xpl"?"XPL":"PPL"} (${geomLabel(sp.geom)})${sp.measure?`<br/>${sp.measure}`:""}${sp.mineralName?`<br/>Mineral: ${sp.mineralName}`:""}${zoneText(sp)?`<br/>Identificación sugerida: ${zoneText(sp)}`:""}${sp.note?`<br/>Nota: ${sp.note}`:""}${photos?`<br/>${photos}`:""}</p>`;
           }).join("")}`:"";
           const gss=grainSizeSummary(sx);
-          const body=`${ph}<h3>${sx.name}</h3>${sx.meta.fm?`<p><b>Formación:</b> ${sx.meta.fm}</p>`:""}${sx.meta.loc?`<p><b>Localidad:</b> ${sx.meta.loc}</p>`:""}${sx.meta.este?`<p><b>UTM WGS84:</b> ${sx.meta.este}E / ${sx.meta.norte}N / Zona ${sx.meta.zona}</p>`:""}${sx.calib?`<p><b>Escala calibrada:</b> ${sx.calib.pxPerUnit.toFixed(2)} px/${sx.calib.unit} (${sx.calib.view==="xpl"?"XPL":"PPL"})</p>`:""}${sx.rockName?`<p><b>Nombre petrográfico:</b> ${sx.rockName}</p>`:""}${sx.texture?`<p><b>Textura:</b> ${sx.texture}</p>`:""}${pcs?`<p><b>Análisis modal (conteo de puntos):</b> grilla ${pcs.cols}×${pcs.rows}, ${pcs.total}/${pcs.ofTotal} puntos — ${pcs.pctStr}</p>`:""}${gss?`<p><b>Tamaño de grano (n=${gss.n}):</b> media ${gss.mean.toFixed(1)} ${gss.unit}, mediana ${gss.median.toFixed(1)} ${gss.unit}, rango ${gss.min.toFixed(1)}–${gss.max.toFixed(1)} ${gss.unit}${gss.mixed?" <b>⚠ mezcla unidades distintas</b>":""}</p>`:""}${sx.ai?`<p><b>Descripción IA:</b> ${sx.ai}</p>`:""}${sx.desc?`<p><b>Descripción:</b> ${sx.desc}</p>`:""}${spotsHtml}`;
+          const body=`${ph}<h3>${sx.name}</h3>${sx.meta.fm?`<p><b>Formación:</b> ${sx.meta.fm}</p>`:""}${sx.meta.loc?`<p><b>Localidad:</b> ${sx.meta.loc}</p>`:""}${sx.meta.este?`<p><b>UTM WGS84:</b> ${sx.meta.este}E / ${sx.meta.norte}N / Zona ${sx.meta.zona}</p>`:""}${sx.calib?`<p><b>Escala calibrada:</b> ${sx.calib.pxPerUnit.toFixed(2)} px/${sx.calib.unit} (${sx.calib.view==="xpl"?"XPL":"PPL"})</p>`:""}${sx.rockName?`<p><b>Nombre petrográfico:</b> ${sx.rockName}</p>`:""}${sx.texture?`<p><b>Textura:</b> ${sx.texture}</p>`:""}${altText(sx)?`<p><b>Alteración:</b> ${altText(sx).join(" · ")}</p>`:""}${pcs?`<p><b>Análisis modal (conteo de puntos):</b> grilla ${pcs.cols}×${pcs.rows}, ${pcs.total}/${pcs.ofTotal} puntos — ${pcs.pctStr}</p>`:""}${gss?`<p><b>Tamaño de grano (n=${gss.n}):</b> media ${gss.mean.toFixed(1)} ${gss.unit}, mediana ${gss.median.toFixed(1)} ${gss.unit}, rango ${gss.min.toFixed(1)}–${gss.max.toFixed(1)} ${gss.unit}${gss.mixed?" <b>⚠ mezcla unidades distintas</b>":""}</p>`:""}${sx.ai?`<p><b>Descripción IA:</b> ${sx.ai}</p>`:""}${sx.desc?`<p><b>Descripción:</b> ${sx.desc}</p>`:""}${spotsHtml}`;
           return `<Placemark><name>${sx.name}</name><description><![CDATA[${body}]]></description><Point><coordinates>${sx.lon},${sx.lat},0</coordinates></Point></Placemark>`;
         }).join("\n");
         zip.file("doc.kml",`<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Cortes transparentes</name>\n${marks}\n</Document></kml>`);
@@ -1597,7 +2127,7 @@ ${AI_ROCK_SCHEMA}`}];
         setExpMsg("KMZ descargado correctamente.");
       }else{
         const{shp,shx}=bldSHP(pts);
-        const fd=[{name:"ID",type:"C",len:20},{name:"Muestra",type:"C",len:50},{name:"Formacion",type:"C",len:50},{name:"Localidad",type:"C",len:80},{name:"Este_m",type:"C",len:16},{name:"Norte_m",type:"C",len:16},{name:"ZonaUTM",type:"C",len:6},{name:"Fecha",type:"C",len:20},{name:"Colector",type:"C",len:50},{name:"TipoRoca",type:"C",len:30},{name:"NombrePet",type:"C",len:80},{name:"Textura",type:"C",len:80},{name:"Minerales",type:"C",len:200},{name:"Escala",type:"C",len:40},{name:"ConteoPts",type:"C",len:150},{name:"Anotac",type:"C",len:254},{name:"TamGrano",type:"C",len:100},{name:"Descripcion",type:"C",len:254}];
+        const fd=[{name:"ID",type:"C",len:20},{name:"Muestra",type:"C",len:50},{name:"Formacion",type:"C",len:50},{name:"Localidad",type:"C",len:80},{name:"Este_m",type:"C",len:16},{name:"Norte_m",type:"C",len:16},{name:"ZonaUTM",type:"C",len:6},{name:"Fecha",type:"C",len:20},{name:"Colector",type:"C",len:50},{name:"TipoRoca",type:"C",len:30},{name:"NombrePet",type:"C",len:80},{name:"Textura",type:"C",len:80},{name:"Minerales",type:"C",len:200},{name:"Escala",type:"C",len:40},{name:"ConteoPts",type:"C",len:150},{name:"Anotac",type:"C",len:254},{name:"TamGrano",type:"C",len:100},{name:"Alteracion",type:"C",len:200},{name:"Descripcion",type:"C",len:254}];
         const recs=pts.map(sx=>{
           const pcs=pointCountSummary(sx);
           const sps=spotSummaries(sx);
@@ -1607,6 +2137,7 @@ ${AI_ROCK_SCHEMA}`}];
             ConteoPts:pcs?`${pcs.total}/${pcs.ofTotal} pts, grilla ${pcs.cols}x${pcs.rows}: ${pcs.pctStr}`:"",
             Anotac:sps.map(sp=>`${sp.label||"(sin etiqueta)"}${sp.type?` [${sp.type}]`:""}`).join("; "),
             TamGrano:gss?`n=${gss.n}, media ${gss.mean.toFixed(1)} ${gss.unit}, mediana ${gss.median.toFixed(1)}${gss.mixed?" (MEZCLA UNIDADES)":""}`:"",
+            Alteracion:(altText(sx)||[]).join("; "),
             Descripcion:sx.desc||sx.ai||""};
         });
         const dbf=bldDBF(recs,fd);
@@ -1642,10 +2173,12 @@ ${AI_ROCK_SCHEMA}`}];
       if(pf.length)L.push(`Pauta metamórfica: ${pf.join("; ")}`,"");
     }
     if(s.minerals.length){L.push("MINERALES:","-".repeat(38));s.minerals.forEach(mn=>{L.push(`\n• ${mn.name||"–"} (${mn.pct||"?"}% modal)`);const mo=[mn.habit&&`hábito: ${mn.habit}`,mn.sz&&`tamaño: ${mn.sz} mm`,mn.cleavage&&`clivaje: ${mn.cleavage}`].filter(Boolean).join(", ");if(mo)L.push(`  Morfología: ${mo}`);const pp=[mn.cPPL&&`color: ${mn.cPPL}`,mn.relief&&mn.relief!=="—"&&`relief: ${mn.relief}`,mn.nRefr&&`n: ${mn.nRefr}`,mn.pleo&&`pleocr.: ${mn.pleo}`].filter(Boolean).join(", ");if(pp)L.push(`  PPL: ${pp}`);const xp=[mn.cXPL&&`color interf.: ${mn.cXPL}`,mn.ramsay&&mn.ramsay!=="—"&&`Ramsay orden ${mn.ramsay}`,mn.ext&&`extinción: ${mn.ext}`,mn.twins&&`maclado: ${mn.twins}`].filter(Boolean).join(", ");if(xp)L.push(`  XPL: ${xp}`);if(mn.optChar&&mn.optChar!=="—")L.push(`  Carácter óptico: ${mn.optChar}${mn.v2?" · 2V: "+mn.v2:""}`);const al=[mn.altDeg&&mn.altDeg!=="—"&&`grado: ${mn.altDeg}`,mn.altType&&`tipo: ${mn.altType}`,mn.altMins&&`minerales: ${mn.altMins}`].filter(Boolean).join("; ");if(al)L.push(`  Alteración: ${al}`);if(mn.obs)L.push(`  Obs.: ${mn.obs}`);});L.push("");}
+    const at=altText(s);
+    if(at)L.push("ALTERACIÓN:","-".repeat(38),...at,"");
     const pcs=pointCountSummary(s);
     if(pcs)L.push("ANÁLISIS MODAL (conteo de puntos):","-".repeat(38),`Grilla ${pcs.cols}×${pcs.rows} sobre ${pcs.view==="xpl"?"XPL":"PPL"} — ${pcs.total}/${pcs.ofTotal} puntos contados.`,pcs.pctStr,"");
     const sps=spotSummaries(s);
-    if(sps.length){L.push("ANOTACIONES:","-".repeat(38));sps.forEach(sp=>{L.push(`\n• ${sp.label||"(sin etiqueta)"}${sp.type?` [${sp.type}]`:""} — ${sp.view==="xpl"?"XPL":"PPL"} (${geomLabel(sp.geom)})`);if(sp.measure)L.push(`  Medida: ${sp.measure}`);if(sp.mineralName)L.push(`  Mineral vinculado: ${sp.mineralName}`);if(sp.note)L.push(`  Nota: ${sp.note}`);if(sp.photos.length)L.push(`  ${sp.photos.length} foto(s) de detalle (${sp.photos.map(p=>p.mag).filter(x=>x!=="—").join(", ")||"aumento no especificado"})`);});L.push("");}
+    if(sps.length){L.push("ANOTACIONES:","-".repeat(38));sps.forEach(sp=>{L.push(`\n• ${sp.label||"(sin etiqueta)"}${sp.type?` [${sp.type}]`:""} — ${sp.view==="xpl"?"XPL":"PPL"} (${geomLabel(sp.geom)})`);if(sp.measure)L.push(`  Medida: ${sp.measure}`);if(sp.mineralName)L.push(`  Mineral vinculado: ${sp.mineralName}`);const zt=zoneText(sp);if(zt)L.push(`  Identificación sugerida: ${zt}`);if(sp.note)L.push(`  Nota: ${sp.note}`);if(sp.photos.length)L.push(`  ${sp.photos.length} foto(s) de detalle (${sp.photos.map(p=>p.mag).filter(x=>x!=="—").join(", ")||"aumento no especificado"})`);});L.push("");}
     const gss=grainSizeSummary(s);
     if(gss)L.push("TAMAÑO DE GRANO (diámetro equivalente, n="+gss.n+"):","-".repeat(38),`Media: ${gss.mean.toFixed(1)} ${gss.unit} · Mediana: ${gss.median.toFixed(1)} ${gss.unit} · Rango: ${gss.min.toFixed(1)}–${gss.max.toFixed(1)} ${gss.unit}`,...(gss.mixed?["⚠ ATENCIÓN: la lista mezcla medidas tomadas en distintas unidades; los estadísticos no son comparables."]:[]),"");
     if(s.desc)L.push("\nDESCRIPCIÓN:",s.desc);
@@ -1654,6 +2187,9 @@ ${AI_ROCK_SCHEMA}`}];
 
   const metaF=[["sid","ID de muestra"],["fm","Formación"],["loc","Localidad"],["col","Colector/a"],["date","Fecha"]];
   const pctSum=Math.round(s.minerals.reduce((a,m)=>a+(parseFloat(m.pct)||0),0));
+  // Sugerencias para nombrar minerales/puntos: típicos del tipo de roca + componentes + alteración + clases ya aprendidas
+  const minOptions=[...new Set([...(MINERALS_TYPICAL[s.meta.rtype]?.essential||[]),...(MINERALS_TYPICAL[s.meta.rtype]?.accessory||[]),...EXTRA_CLASSES,...Object.keys(ls.byClass||{})])];
+  const canEstimateAlt=s.pointCount.points.some(p=>p.mineral||(p.sug&&p.sug.p>=0.5));
 
   return(
     <HelpCtx.Provider value={setHelpKey}>
@@ -1704,15 +2240,18 @@ ${AI_ROCK_SCHEMA}`}];
                   <ImgZone img={s.ppl} label="Nícoles paralelos (PPL)" onFile={f=>loadImg("ppl",f)} onClear={()=>{pushUndo("Quitar imagen PPL");upd({ppl:null,pointCount:{...s.pointCount,active:s.pointCount.view==="ppl"?false:s.pointCount.active},spots:s.spots.filter(sp=>sp.view!=="ppl"),calib:s.calib?.view==="ppl"?null:s.calib,sam:s.sam.view==="ppl"?{view:null,armed:false,busy:false,busyMsg:"",error:null,result:null}:s.sam});}}/>
                   <ImgZone img={s.xpl} label="Nícoles cruzados (XPL)" onFile={f=>loadImg("xpl",f)} onClear={()=>{pushUndo("Quitar imagen XPL");upd({xpl:null,pointCount:{...s.pointCount,active:s.pointCount.view==="xpl"?false:s.pointCount.active},spots:s.spots.filter(sp=>sp.view!=="xpl"),calib:s.calib?.view==="xpl"?null:s.calib,sam:s.sam.view==="xpl"?{view:null,armed:false,busy:false,busyMsg:"",error:null,result:null}:s.sam});}}/>
                 </div>
-                <datalist id={`ts-min-${RTSLUG[s.meta.rtype]}`}>{[...(MINERALS_TYPICAL[s.meta.rtype]?.essential||[]),...(MINERALS_TYPICAL[s.meta.rtype]?.accessory||[])].map(o=><option key={o} value={o}/>)}</datalist>
+                <datalist id={`ts-min-${RTSLUG[s.meta.rtype]}`}>{minOptions.map(o=><option key={o} value={o}/>)}</datalist>
                 <CalibPanel calib={s.calib} draft={s.calibDraft} ppl={s.ppl} xpl={s.xpl}
                   onStart={startCalib} onCancel={cancelCalib} onImgClick={calibImgClick} onLen={setCalibLen} onUnit={setCalibUnit} onSave={saveCalib} onClear={clearCalib}/>
                 <PointCountPanel pc={s.pointCount} ppl={s.ppl} xpl={s.xpl} rtype={s.meta.rtype} calib={s.calib} minerals={s.minerals}
                   onStart={pcStart} onTarget={n=>updPC({targetN:n})} onView={v=>updPC({view:v})}
-                  onOpenEdit={pcOpenEdit} onAssign={pcAssign} onAssignQuick={pcAssignQuick} onCancelEdit={pcCancelEdit} onMove={pcMove} onApply={pcApply} onReset={pcReset} onExportCSV={pcExportCSV}/>
+                  onOpenEdit={pcOpenEdit} onAssign={pcAssign} onAssignQuick={pcAssignQuick} onCancelEdit={pcCancelEdit} onMove={pcMove} onApply={pcApply} onReset={pcReset} onExportCSV={pcExportCSV}
+                  hasClf={!!ls.clf} localBusy={ls.busy?`${ls.busy}${ls.progress!=null?` ${Math.round(ls.progress*100)} %`:""}`:null} onPrelabel={prelabel} onAcceptSug={acceptSug} onNextDoubt={nextDoubt} onTeach={teachFromCount}/>
+                {ls.msg&&tab==="imgs"&&s.pointCount.active&&<p style={{margin:"6px 0 0",fontSize:11,color:ls.error?W.danger:W.textSec}}>{ls.msg}</p>}
                 <SpotsPanel spots={s.spots} spotsView={s.spotsView} spotMode={s.spotMode} spotDraft={s.spotDraft} spotEditId={s.spotEditId} ppl={s.ppl} xpl={s.xpl} minerals={s.minerals} calib={s.calib}
                   onSetMode={setSpotMode} onSetView={setSpotsView} onImgClick={spotImgClick} onFinishDraft={finishSpotDraft} onCancelDraft={cancelSpotDraft} onOpenEdit={spotOpenEdit} onUpdSpot={updSpot}
-                  onDeleteSpot={deleteSpot} onCloseEdit={closeSpotEdit} onAddPhoto={addSpotPhoto} onRemovePhoto={removeSpotPhoto}/>
+                  onDeleteSpot={deleteSpot} onCloseEdit={closeSpotEdit} onAddPhoto={addSpotPhoto} onRemovePhoto={removeSpotPhoto}
+                  hasClf={!!ls.clf} classStatusMap={classStatusMap} onIdentify={(id,mode)=>identifyZone(id,mode)} onZoneUse={zoneUse} onZoneCreate={zoneCreate}/>
                 <SamPanel sam={s.sam} ppl={s.ppl} xpl={s.xpl} calib={s.calib} onStart={samStart} onImgClick={samImgClick} onSaveSpot={samSaveSpot} onAddGrain={samAddGrain} onDismiss={samDismiss}/>
                 <GrainSizePanel grains={s.grainSizes} onRemove={removeGrain} onClear={clearGrains}/>
               </div>
@@ -1788,7 +2327,7 @@ ${AI_ROCK_SCHEMA}`}];
                   <button className="wbtn" onClick={addMin}><i className="ti ti-plus"/> Agregar mineral</button>
                   {s.minerals.length>0&&<span style={{fontSize:12,color:pctSum>100?W.danger:W.textSec,fontWeight:500}}>Σ modal = {pctSum}%{pctSum>100?" ⚠":""}</span>}
                 </div>
-                <datalist id={`ts-min-${RTSLUG[s.meta.rtype]}`}>{[...(MINERALS_TYPICAL[s.meta.rtype]?.essential||[]),...(MINERALS_TYPICAL[s.meta.rtype]?.accessory||[])].map(o=><option key={o} value={o}/>)}</datalist>
+                <datalist id={`ts-min-${RTSLUG[s.meta.rtype]}`}>{minOptions.map(o=><option key={o} value={o}/>)}</datalist>
                 <datalist id={`ts-alt-${RTSLUG[s.meta.rtype]}`}>{(ALTERATION_TYPES[s.meta.rtype]||[]).map(o=><option key={o} value={o}/>)}</datalist>
                 <datalist id="ts-habit">{HABIT_TERMS.map(o=><option key={o} value={o}/>)}</datalist>
                 {s.minerals.length===0
@@ -1835,11 +2374,16 @@ ${AI_ROCK_SCHEMA}`}];
                 {s.meta.rtype==="intrusiva"&&<IntrusiveFields s={s} upd={upd}/>}
                 {s.meta.rtype==="sedimentaria"&&<SedimentaryFields s={s} upd={upd} updM={updM}/>}
                 {s.meta.rtype==="metamórfica"&&<MetamorphicFields s={s} upd={upd}/>}
+                <AlterationCard alt={s.alteration} rtype={s.meta.rtype} onUpd={a=>upd({alteration:a})} onEstimate={estimateAltFromCount} canEstimate={canEstimateAlt}/>
               </div>
             )}
 
+            {tab==="local"&&(
+              <LocalModelPanel ls={ls} onRetrain={retrainLocal} onEvaluate={evaluateLocal} onExport={exportLib} onImport={importLib} onDeleteClass={deleteClass} onClear={clearLib}/>
+            )}
+
             {tab==="ai"&&(
-              <div style={{maxWidth:560}}>
+              <div style={{maxWidth:760}}>
                 <div style={{marginBottom:12}}>
                   <span style={{fontSize:11,fontWeight:500,color:W.textSec,display:"block",marginBottom:6}}>Proveedor de IA</span>
                   <div style={{display:"flex",gap:8}}>
@@ -1855,16 +2399,22 @@ ${AI_ROCK_SCHEMA}`}];
                       <input className="wi-lg" type="password" value={apiKey} onChange={e=>saveKey(e.target.value)} placeholder="sk-ant-…" style={{fontFamily:"monospace"}}/>
                       <span style={{fontSize:11,color:W.textSec,lineHeight:1.5}}>Obtén tu clave en <b>console.anthropic.com</b> → API Keys. De pago por uso (unos centavos por análisis). No se envía a ningún servidor salvo a la API de Anthropic.</span>
                     </label>
+                    <div style={{display:"flex",gap:6,marginTop:8,flexWrap:"wrap",alignItems:"center"}}>
+                      <span style={{fontSize:11,color:W.textSec}}>Modelo:</span>
+                      {CLAUDE_MODELS.map(([id,lbl])=><button key={id} className="wbtn" onClick={()=>setClaudeModel(id)} style={{fontSize:11,background:claudeModel===id?W.accentLt:undefined,borderColor:claudeModel===id?W.accentBt:undefined,color:claudeModel===id?W.accentDk:undefined}}>{lbl}</button>)}
+                    </div>
                   </div>
                 ):(
                   <div style={{background:W.infoBtnBg,border:`1px solid ${W.infoBtnBd}`,borderRadius:10,padding:"12px 14px",marginBottom:14}}>
                     <label style={{display:"flex",flexDirection:"column",gap:5}}>
                       <span style={{fontSize:11,fontWeight:600,color:W.infoBtn}}><i className="ti ti-key" style={{marginRight:5}}/>API key de Google Gemini (se guarda solo en este navegador)</span>
                       <input className="wi-lg" type="password" value={geminiKey} onChange={e=>saveGeminiKey(e.target.value)} placeholder="AIza…" style={{fontFamily:"monospace"}}/>
-                      <span style={{fontSize:11,color:W.textSec,lineHeight:1.5}}>Obtén tu clave gratis en <b>aistudio.google.com/apikey</b> (nivel gratuito sin tarjeta, con límite de solicitudes por minuto/día). No se envía a ningún servidor salvo a la API de Google.</span>
+                      <span style={{fontSize:11,color:W.textSec,lineHeight:1.5}}>Obtén tu clave gratis en <b>aistudio.google.com/apikey</b> (nivel gratuito sin tarjeta, con límite de solicitudes por minuto/día). No se envía a ningún servidor salvo a la API de Google. Se prueban en orden {GEMINI_MODELS.join(", ")}.</span>
+                      <span style={{fontSize:11,color:W.danger,lineHeight:1.5}}><i className="ti ti-alert-triangle"/> En el plan gratuito, Google puede usar las imágenes enviadas para mejorar sus productos: no lo uses con cortes inéditos o confidenciales (para esos, usa el modelo local o Claude).</span>
                     </label>
                   </div>
                 )}
+                <p style={{margin:"0 0 12px",fontSize:11,color:W.textTer,lineHeight:1.5}}>Las sugerencias de IA son un punto de partida: confírmalas al microscopio. Para identificar un grano o zona puntual usa «Identificar» en una anotación (Imágenes).</p>
                 {s.ai?(
                   <>
                     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,flexWrap:"wrap",gap:8}}>
@@ -1874,12 +2424,7 @@ ${AI_ROCK_SCHEMA}`}];
                         <button className="wbtn" onClick={callAI} disabled={busy} style={{fontSize:11}}><i className="ti ti-refresh"/> Regenerar</button>
                       </div>
                     </div>
-                    {s.aiParsed&&(
-                      <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap"}}>
-                        <button className="wbtn" onClick={()=>applyAI(false)} style={{fontSize:11}}><i className="ti ti-forms"/> Aplicar sugerencias (campos vacíos)</button>
-                        <button className="wbtn" onClick={()=>applyAI(true)} style={{fontSize:11,color:W.danger}}><i className="ti ti-replace"/> Reemplazar todo con IA</button>
-                      </div>
-                    )}
+                    {s.aiParsed&&<AiReview p={s.aiParsed} sel={s.aiSel} onSel={aiSel=>upd({aiSel})} onApply={applyAI} onApplyAlt={applyAltAI}/>}
                     <div style={{background:W.cardBg,border:`1px solid ${W.border}`,borderRadius:10,padding:"14px 16px",fontSize:12,lineHeight:1.85,whiteSpace:"pre-wrap",color:W.textPri}}>{s.ai}</div>
                   </>
                 ):(

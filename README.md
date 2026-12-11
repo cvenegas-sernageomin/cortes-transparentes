@@ -13,8 +13,38 @@ App web progresiva (PWA): **instalable** en móvil y escritorio y con **uso offl
 Visítala en GitHub Pages y, en Chrome/Edge, pulsa **Instalar app**
 (en Android/iOS: *Agregar a pantalla de inicio*).
 
-- La función **Descripción con IA** requiere pegar tu propia API key de Anthropic
-  (pestaña *IA*); se guarda solo en tu navegador.
+- La función **Descripción con IA** requiere pegar tu propia API key de Gemini (gratis) o
+  de Anthropic (pestaña *IA*); se guarda solo en tu navegador. Identifica minerales (con
+  confianza, rasgos diagnósticos y alternativas), otros componentes (vidrio, masa
+  fundamental, amígdalas, venillas…) y la alteración de la roca. Con «Identificar» en una
+  anotación analiza un grano o zona puntual. En el plan gratuito de Gemini, Google puede
+  usar las imágenes: no lo uses con cortes confidenciales.
+
+## Modelo local (pestaña *Modelo local*)
+
+Un clasificador que **aprende de tus propios cortes**, sin internet ni clave y sin que
+las imágenes salgan del navegador:
+
+1. En *Imágenes → Conteo de puntos* cuenta algunos puntos y pulsa **Enseñar al modelo
+   local**. Cada punto queda como ejemplo (recorte PPL + XPL).
+2. Un modelo base congelado (DINOv2-small, ~25 MB, se descarga una vez) convierte cada
+   recorte en un vector y se entrena una regresión logística sobre esos vectores.
+3. **Pre-etiquetar** sugiere la clase de los puntos sin asignar; **Siguiente duda** lleva a
+   los puntos donde el modelo duda más (los que más enseñan).
+4. **Evaluar** mide la exactitud dejando fuera un corte completo (el corte se identifica
+   por el *ID de muestra*) y ajusta, para cada clase, la curva de aprendizaje
+   `error(n) ≈ e∞ + a·n^(−b)`: el **n óptimo** es donde un ejemplo más mejora menos de
+   1 punto porcentual cada 10 ejemplos, y `e∞` es el error mínimo alcanzable sólo con imagen.
+5. Las clases que alcanzan buena exactitud pasan a resolverse localmente; las demás siguen
+   usando la API («relevo»), y lo que ya contaste se entrega a la API como dato fijo.
+
+La biblioteca vive en el navegador (IndexedDB): respáldala con **Respaldar biblioteca**
+(.zip) e impórtala en otro equipo. Si existe `vendor/modelo-base/` (modelo preentrenado
+con datos públicos), el clasificador parte de él.
+
+La estimación de alteración desde el conteo usa reglas de ensamble (revisadas por
+petrografía) y excluye minerales que en rocas sedimentarias o metamórficas son primarios.
+Las pruebas de la parte matemática se corren con `node tests/ia-local.test.js`.
 - La exportación KMZ/SHP y los íconos requieren conexión la primera vez; luego
   quedan disponibles offline.
 
